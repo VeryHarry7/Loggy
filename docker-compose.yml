@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  loggy:
+    build: .
+    container_name: loggy
+    restart: unless-stopped
+    
+    ports:
+      - "8181:5000"
+    
+    volumes:
+      # Database (read-write)
+      - /mnt/disks/UnCache/loggy/data:/app/data:rw
+      
+      # Logs directory (read-only for security)
+      - /mnt/disks/UnCache/loggy/logs/aggregated:/app/logs:ro
+      
+      # Exports (read-write)
+      - /mnt/disks/UnCache/loggy/exports:/app/exports:rw
+    
+    environment:
+      # Load from .env file
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      
+      # Path configuration (matches volume mounts)
+      - DATABASE_PATH=/app/data/conversations.db
+      - LOGS_PATH=/app/logs
+      - EXPORTS_PATH=/app/exports
+      
+      # Server configuration
+      - TZ=America/Los_Angeles
+    
+    env_file:
+      - .env
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    name: loggy-network

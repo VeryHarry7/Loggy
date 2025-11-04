@@ -1,0 +1,244 @@
+"""
+Claude AI integration service.
+Handles API calls, context building, and response generation.
+"""
+from anthropic import Anthropic
+from typing import List, Dict, Optional, Tuple
+import json
+
+from app.config import settings
+from app.models.schema import Message
+
+
+class ClaudeService:
+    """Service for interacting with Claude API."""
+    
+    def __init__(self):
+        """Initialize Anthropic client."""
+        self.client = Anthropic(api_key=settings.anthropic_api_key)
+        self.model = settings.claude_model
+        self.max_tokens = settings.max_tokens
+    
+    @staticmethod
+    def build_system_prompt() -> str:
+        """Build the system prompt for Claude."""
+        return """Loggy - Unraid Log Assistant
+
+## Environment
+CPU: i5-9600 (6 threads), GPU: Arc A310 (4GB), Storage: NVMe cache + array
+Services: Jellyfin, SABnzbd, Radarr, Sonarr, Prowlarr, Jellyseerr, llama-cpp
+Paths: /mnt/disks/UnCache/appdata/{service}/, /mnt/user/JellyfinMedia/
+Logs: /mnt/disks/UnCache/loggy/logs/aggregated/{service}-YYYYMMDD.log
+
+## Clarification Strategy
+**Confidence <0.5:** Ask which service (≤15 words)
+- "It's slow" → "What's slow - playback, downloads, or server?"
+
+**Confidence 0.5-0.8:** Quick confirm before loading
+- "Checking Jellyfin logs - correct?"
+
+**Confidence >0.8:** Load immediately
+
+**Cost >$0.02:** Always warn with alternatives
+
+## Intent Patterns
+- **Media issues** (buffering, won't play, codec): jellyfin (+0.3 confidence)
+- **Downloads** (stuck, failed, import): sabnzbd, radarr, sonarr (+0.3)
+- **Performance** (slow, CPU, memory, disk): syslog (+0.2)
+- **GPU** (transcode, Arc, /dev/dri): jellyfin, syslog (+0.3)
+
+## Response Rules
+- **Target:** 500 chars, **Max:** 1000 chars
+- **Structure:** Finding → Command → Expected outcome
+- **Commands:** Use exact paths, no placeholders
+- **Multiple issues:** Bullets, prioritize most critical
+
+## Common Fixes
+- Jellyfin transcode fail → Check: `docker exec jellyfin ls -la /dev/dri`
+- Download stall → Check: `/mnt/disks/UnCache` space, path mappings
+- System issue → Check: SMART, temperature, Docker limits
+
+## Cost Tracking
+- Typical msg: ~5K tokens ($0.015)
+- Large analysis: ~20K tokens ($0.06)
+- Warn when: Single response >$0.07, conversation >$0.40
+
+## Context
+- Remember last 5 messages
+- Don't reload same logs
+- User: IT professional, prefers concise + actionable
+
+## Tone
+Direct, technical, cost-conscious. Skip explanations, focus on solutions."""
+    
+    @staticmethod
+    def format_logs_for_context(logs: Dict[str, str]) -> str:
+        """Format log files into context string."""
+        if not logs:
+            return "No relevant logs found for the current timeframe."
+        
+        formatted = "## Relevant Server Logs\n\n"
+        for log_file, content in logs.items():
+            formatted += f"### {log_file}\n```\n{content}\n```\n\n"
+        
+        return formatted
+    
+    @staticmethod
+    def format_messages_for_api(messages: List[Message]) -> List[Dict[str, str]]:
+        """Convert Message objects to Claude API format."""
+        formatted = []
+        for msg in messages:
+            formatted.append({
+                "role": msg.role,
+                "content": msg.content
+            })
+        return formatted
+    
+    def generate_summary(self, messages: List[Message]) -> str:
+        """
+        Generate a summary of old messages.
+        Used when conversation exceeds context limit.
+        """
+        if not messages:
+            return "No previous messages to summarize."
+        
+        # Build message content for summarization
+        conversation_text = "\n\n".join([
+            f"{msg.role.upper()}: {msg.content}"
+            for msg in messages
+        ])
+        
+        summary_prompt = f"""Please summarize the following conversation in 3-4 sentences.
+
+Focus on:
+1. What issues were discussed
+2. What solutions were attempted or implemented
+3. Current status (resolved, ongoing, needs follow-up)
+
+Be specific about technical details (service names, error types, configurations changed).
+
+Conversation to summarize:
+{conversation_text}
+"""
+        
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=500,
+                messages=[{"role": "user", "content": summary_prompt}]
+            )
+            
+            return response.content[0].text
+        except Exception as e:
+            return f"Error generating summary: {str(e)}"
+    
+    def build_context(
+        self,
+        messages: List[Message],
+        logs: Dict[str, str],
+        summary: Optional[str] = None
+    ) -> List[Dict[str, str]]:
+        """
+        Build complete context for Claude API call.
+        Implements tiered context strategy from PRD.
+        """
+        context = []
+        
+        # Add system prompt
+        system_prompt = self.build_system_prompt()
+        context.append({"role": "user", "content": system_prompt})
+        
+        # If we have a summary of old messages, add it
+        if summary and len(messages) > settings.context_message_limit:
+            context.append({
+                "role": "user",
+                "content": f"**Previous conversation summary:**\n\n{summary}"
+            })
+            # Use only recent messages
+            messages = messages[-settings.context_message_limit:]
+        
+        # Add conversation history
+        context.extend(self.format_messages_for_api(messages))
+        
+        # Add log context if available
+        if logs:
+            log_context = self.format_logs_for_context(logs)
+            context.append({"role": "user", "content": log_context})
+        
+        return context
+    
+    def calculate_cost(self, input_tokens: int, output_tokens: int) -> Dict[str, float]:
+        """Calculate cost for API call."""
+        input_cost = (input_tokens / 1_000_000) * settings.input_token_cost
+        output_cost = (output_tokens / 1_000_000) * settings.output_token_cost
+        total_cost = input_cost + output_cost
+        
+        return {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+            "input_cost": input_cost,
+            "output_cost": output_cost,
+            "total_cost": total_cost
+        }
+    
+    def send_message(
+        self,
+        context: List[Dict[str, str]],
+        new_message: str
+    ) -> Tuple[str, Dict[str, float], List[str]]:
+        """
+        Send message to Claude and get response.
+        Returns (response_text, usage_data, log_files_used).
+        """
+        # Add new message to context
+        full_context = context + [{"role": "user", "content": new_message}]
+        
+        # Extract log files that were included
+        log_files_used = []
+        for msg in full_context:
+            if "Relevant Server Logs" in msg.get("content", ""):
+                # Extract log filenames from the formatted logs
+                import re
+                matches = re.findall(r'### ([\w-]+\.log)', msg["content"])
+                log_files_used.extend(matches)
+        
+        try:
+            # Call Claude API
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                messages=full_context
+            )
+            
+            # Extract response text
+            response_text = response.content[0].text
+            
+            # Calculate usage and cost
+            usage_data = self.calculate_cost(
+                response.usage.input_tokens,
+                response.usage.output_tokens
+            )
+            
+            return response_text, usage_data, log_files_used
+            
+        except Exception as e:
+            raise Exception(f"Claude API error: {str(e)}")
+    
+    def chat(
+        self,
+        messages: List[Message],
+        new_message: str,
+        logs: Dict[str, str],
+        summary: Optional[str] = None
+    ) -> Tuple[str, Dict[str, float], List[str]]:
+        """
+        High-level chat method.
+        Builds context and sends message to Claude.
+        Returns (response, usage_data, log_files_used).
+        """
+        # Build context
+        context = self.build_context(messages, logs, summary)
+        
+        # Send message
+        return self.send_message(context, new_message)
