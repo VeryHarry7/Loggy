@@ -27,3 +27,9 @@ exports/
 .idea/
 *.swp
 *.swo
+
+# Backup files
+*.backup
+*.bak
+*.save
+*.orig
