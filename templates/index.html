@@ -1,3 +1,5 @@
+{% from 'components/loading.html' import spinner %}
+{% from 'components/icons.html' import file_icon, stats_icon, chat_icon, close_icon, warning_icon %}
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -6,6 +8,7 @@
     <title>Loggy - Unraid Log Chat</title>
     <script src="https://unpkg.com/htmx.org@1.9.10"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/js/app-state.js"></script>
     <style>
         /* Custom scrollbar */
         .custom-scrollbar::-webkit-scrollbar {
@@ -51,46 +54,44 @@
     <div class="flex flex-col h-screen">
         <!-- Header -->
         <header class="bg-gray-800 border-b border-gray-700 px-6 py-4 flex items-center justify-between">
-            <div class="flex items-center space-x-3">
-                <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
-                </svg>
+            <a href="/" class="flex items-center space-x-3 hover:opacity-80 transition-opacity cursor-pointer">
+                {{ file_icon('8', 'blue-500') }}
                 <h1 class="text-xl font-bold">Loggy</h1>
                 <span class="text-sm text-gray-400">Unraid Log Chat</span>
-            </div>
+            </a>
             <div class="flex items-center space-x-4">
-                <span class="text-sm text-gray-400" id="active-conversation-title">No conversation selected</span>
-                
+                <span class="text-sm text-gray-400" id="active-conversation-title">
+                    {% if conversation %}{{ conversation.title }}{% else %}No conversation selected{% endif %}
+                </span>
+
                 <!-- Stats Button (always visible) - Now with flat icon -->
-                <button 
+                <button
                     onclick="openStatsModal()"
                     class="px-3 py-2 text-sm bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors flex items-center space-x-2">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
-                    </svg>
+                    {{ stats_icon() }}
                     <span>Stats</span>
                 </button>
-                
-                <!-- Archive/Unarchive Button (hidden by default) -->
-                <button 
+
+                <!-- Archive/Unarchive Button (shown when conversation is active) -->
+                <button
                     id="archive-button"
-                    class="hidden px-3 py-1 text-sm bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors"
+                    class="{% if not conversation %}hidden {% endif %}px-3 py-1 text-sm {% if conversation and conversation.archived %}bg-blue-700 hover:bg-blue-600 text-white{% else %}bg-gray-700 hover:bg-gray-600 text-gray-300{% endif %} rounded transition-colors"
                     onclick="archiveConversation()">
-                    Archive
+                    {% if conversation and conversation.archived %}Unarchive{% else %}Archive{% endif %}
                 </button>
-                
-                <!-- Export Button (hidden by default) -->
-                <button 
+
+                <!-- Export Button (shown when conversation is active) -->
+                <button
                     id="export-button"
-                    class="hidden px-3 py-1 text-sm bg-green-700 hover:bg-green-600 text-white rounded transition-colors"
+                    class="{% if not conversation %}hidden {% endif %}px-3 py-1 text-sm bg-green-700 hover:bg-green-600 text-white rounded transition-colors"
                     onclick="exportConversation()">
                     Export
                 </button>
-                
-                <!-- Delete Button (hidden by default) -->
-                <button 
+
+                <!-- Delete Button (shown when conversation is active) -->
+                <button
                     id="delete-button"
-                    class="hidden px-3 py-1 text-sm bg-red-700 hover:bg-red-600 text-white rounded transition-colors"
+                    class="{% if not conversation %}hidden {% endif %}px-3 py-1 text-sm bg-red-700 hover:bg-red-600 text-white rounded transition-colors"
                     onclick="confirmDelete()">
                     Delete
                 </button>
@@ -110,14 +111,12 @@
                     </button>
                 </div>
                 
-                <div class="flex-1 overflow-y-auto custom-scrollbar p-4" 
+                <div class="flex-1 overflow-y-auto custom-scrollbar p-4"
                      id="conversations-sidebar"
-                     hx-get="/html/conversations-list" 
+                     hx-get="/html/conversations-list"
                      hx-trigger="load, refreshSidebar from:body, every 10s"
                      hx-swap="innerHTML swap:0ms settle:0ms">
-                    <div class="flex items-center justify-center py-8">
-                        <div class="animate-pulse text-gray-500">Loading conversations...</div>
-                    </div>
+                    {{ spinner("Loading conversations...") }}
                 </div>
             </aside>
 
@@ -125,15 +124,23 @@
             <main class="flex-1 flex flex-col">
                 <!-- Messages -->
                 <div id="messages-container" class="flex-1 overflow-y-auto custom-scrollbar p-6">
-                    <div id="messages">
-                        <!-- Welcome message - will be hidden when conversation loads -->
+                    <div id="messages"
+                         {% if conversation_id %}
+                         hx-get="/html/conversation/{{ conversation_id }}"
+                         hx-trigger="load"
+                         hx-swap="innerHTML"
+                         {% endif %}>
+                        {% if not conversation_id %}
+                        <!-- Welcome message - shown when no conversation is active -->
                         <div id="welcome-message" class="text-center py-12">
-                            <svg class="w-16 h-16 text-blue-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path>
-                            </svg>
+                            <div class="flex justify-center mb-4">{{ chat_icon('16', 'blue-500') }}</div>
                             <h2 class="text-2xl font-bold text-gray-300 mb-2">Hello! I'm Loggy.</h2>
                             <p class="text-gray-400">How can I help you with your Unraid server today?</p>
                         </div>
+                        {% else %}
+                        <!-- Loading messages... -->
+                        {{ spinner("Loading conversation...", "lg") }}
+                        {% endif %}
                     </div>
                     
                     <!-- Loading indicator (hidden by default) -->
@@ -155,14 +162,15 @@
 
                 <!-- Input Area -->
                 <div class="border-t border-gray-700 p-4 bg-gray-800">
-                    <form id="message-form" 
-                          hx-post="/html/send-message/1"
+                    {% if conversation_id %}
+                    <form id="message-form"
+                          hx-post="/html/send-message/{{ conversation_id }}"
                           hx-target="#messages"
                           hx-swap="beforeend"
                           hx-on::before-request="handleSendStart()"
                           hx-on::after-request="handleSendComplete(event)"
                           class="flex items-end space-x-3">
-                        <textarea 
+                        <textarea
                             name="message"
                             id="message-input"
                             placeholder="Ask about your server logs..."
@@ -170,12 +178,17 @@
                             class="flex-1 bg-gray-700 border border-gray-600 rounded-lg px-4 py-3 text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
                             onkeydown="handleKeyDown(event)"
                             oninput="autoResize(this)"></textarea>
-                        <button 
+                        <button
                             type="submit"
                             class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-lg transition-colors">
                             Send
                         </button>
                     </form>
+                    {% else %}
+                    <div class="flex items-center justify-center text-gray-400 py-3">
+                        <p>Select a conversation from the sidebar or click "+ New Chat" to get started</p>
+                    </div>
+                    {% endif %}
                 </div>
             </main>
         </div>
@@ -187,18 +200,14 @@
             <div class="flex justify-between items-center mb-4">
                 <h3 class="text-xl font-bold">Usage Statistics</h3>
                 <button onclick="closeStatsModal()" class="text-gray-400 hover:text-gray-200">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-                    </svg>
+                    {{ close_icon('6') }}
                 </button>
             </div>
-            <div id="stats-content" 
+            <div id="stats-content"
                  hx-get="/html/stats"
                  hx-trigger="load"
                  hx-swap="innerHTML swap:0ms settle:0ms">
-                <div class="flex items-center justify-center py-8">
-                    <div class="animate-pulse text-gray-500">Loading statistics...</div>
-                </div>
+                {{ spinner("Loading statistics...") }}
             </div>
         </div>
     </div>
@@ -207,9 +216,7 @@
     <div id="delete-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <div class="bg-gray-800 rounded-lg p-6 max-w-md w-full mx-4">
             <div class="flex items-center space-x-3 mb-4">
-                <svg class="w-6 h-6 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-                </svg>
+                {{ warning_icon('6', 'red-500') }}
                 <h3 class="text-xl font-bold">Delete Conversation?</h3>
             </div>
             <p class="text-gray-400 mb-6">This will permanently delete all messages in this conversation. This cannot be undone.</p>
@@ -229,10 +236,9 @@
     </div>
 
     <script>
-        // State management
-        let currentConversationId = null;
-        let currentConversationIsArchived = false;
-        
+        // Note: State management now handled by AppState module (app-state.js)
+        // All state reads from URL query parameters - single source of truth!
+
         // Timezone conversion helper
         function formatTimestamp(utcTimestamp) {
             try {
@@ -284,10 +290,13 @@
             if (welcomeMsg) {
                 welcomeMsg.remove();
             }
-            
+
             // Show loading indicator
             document.getElementById('loading-indicator').classList.remove('hidden');
-            
+
+            // Force scroll to bottom when sending a message (user action)
+            forceScrollToBottom();
+
             // Clear and reset textarea
             const textarea = document.getElementById('message-input');
             textarea.value = '';
@@ -304,13 +313,13 @@
         function handleSendComplete(event) {
             // Hide loading indicator
             document.getElementById('loading-indicator').classList.add('hidden');
-            
+
             // Re-enable send button
             const form = document.getElementById('message-form');
             const button = form.querySelector('button[type="submit"]');
             button.disabled = false;
             button.textContent = 'Send';
-            
+
             // Check for errors
             if (event.detail.xhr.status !== 200) {
                 const errorDiv = document.createElement('div');
@@ -325,76 +334,72 @@
                 // Success - refresh sidebar to update conversation timestamps
                 htmx.trigger('body', 'refreshSidebar');
             }
-            
+
             // Focus back on input
             document.getElementById('message-input').focus();
         }
-        
-        // Update form action and show/hide buttons
-        function updateFormAction(conversationId, title, isArchived) {
-            currentConversationId = conversationId;
-            currentConversationIsArchived = isArchived;
-            
-            // Update form POST URL
-            const form = document.getElementById('message-form');
-            form.setAttribute('hx-post', `/html/send-message/${conversationId}`);
-            htmx.process(form);
-            
-            // Update title
-            document.getElementById('active-conversation-title').textContent = title;
-            
-            // Show/hide buttons
-            document.getElementById('archive-button').classList.remove('hidden');
-            document.getElementById('export-button').classList.remove('hidden');
-            document.getElementById('delete-button').classList.remove('hidden');
-            
-            // Update archive button text and styling
-            const archiveBtn = document.getElementById('archive-button');
-            if (isArchived) {
-                archiveBtn.textContent = 'Unarchive';
-                archiveBtn.className = 'px-3 py-1 text-sm bg-blue-700 hover:bg-blue-600 text-white rounded transition-colors';
+
+        // Handle authorization button click (approve or cancel)
+        function handleAuthStart(button) {
+            // Show loading indicator
+            document.getElementById('loading-indicator').classList.remove('hidden');
+
+            // Force scroll to bottom when user authorizes/cancels (user action)
+            forceScrollToBottom();
+
+            // Disable both buttons
+            document.getElementById('auth-approve-btn').disabled = true;
+            document.getElementById('auth-cancel-btn').disabled = true;
+
+            // Update button text
+            if (button.id === 'auth-approve-btn') {
+                button.querySelector('span').textContent = 'Analyzing...';
             } else {
-                archiveBtn.textContent = 'Archive';
-                archiveBtn.className = 'px-3 py-1 text-sm bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors';
+                button.querySelector('span').textContent = 'Cancelling...';
             }
-            
-            // Update active conversation highlight in sidebar
-            document.querySelectorAll('[data-conversation-id]').forEach(el => {
-                el.classList.remove('conversation-active');
-            });
-            const activeEl = document.querySelector(`[data-conversation-id="${conversationId}"]`);
-            if (activeEl) {
-                activeEl.classList.add('conversation-active');
+        }
+
+        // Handle authorization complete
+        function handleAuthComplete(button) {
+            // Hide loading indicator
+            document.getElementById('loading-indicator').classList.add('hidden');
+
+            // Remove the authorization popup (it's served its purpose)
+            const authPopup = button.closest('.bg-gray-700');
+            if (authPopup) {
+                authPopup.parentElement.remove();
             }
-            
-            // Focus input
-            document.getElementById('message-input').focus();
+
+            // Refresh sidebar
+            htmx.trigger('body', 'refreshSidebar');
+        }
+
+        // Note: updateFormAction is now handled automatically by AppState.syncUI()
+        // This function is kept for backwards compatibility with HTMX responses
+        // that may still call it, but it now just delegates to AppState
+        function updateFormAction(conversationId, title, isArchived) {
+            // AppState will handle the sync automatically
+            AppState.syncUI();
         }
         
         // Archive/Unarchive conversation
         function archiveConversation() {
-            if (!currentConversationId) return;
-            
-            const endpoint = currentConversationIsArchived 
-                ? `/html/unarchive/${currentConversationId}` 
-                : `/html/archive/${currentConversationId}`;
-            
+            const conversationId = AppState.conversationId;
+            if (!conversationId) return;
+
+            const isArchived = AppState.conversationIsArchived;
+            const endpoint = isArchived
+                ? `/html/unarchive/${conversationId}`
+                : `/html/archive/${conversationId}`;
+
             fetch(endpoint, { method: 'POST' })
                 .then(response => {
                     if (response.ok) {
-                        // Refresh sidebar
+                        // Refresh sidebar to update archived status
                         htmx.trigger('body', 'refreshSidebar');
-                        
-                        // Update UI
-                        currentConversationIsArchived = !currentConversationIsArchived;
-                        const archiveBtn = document.getElementById('archive-button');
-                        if (currentConversationIsArchived) {
-                            archiveBtn.textContent = 'Unarchive';
-                            archiveBtn.className = 'px-3 py-1 text-sm bg-blue-700 hover:bg-blue-600 text-white rounded transition-colors';
-                        } else {
-                            archiveBtn.textContent = 'Archive';
-                            archiveBtn.className = 'px-3 py-1 text-sm bg-gray-700 hover:bg-gray-600 text-gray-300 rounded transition-colors';
-                        }
+
+                        // UI will be synced automatically by AppState after sidebar refresh
+                        setTimeout(() => AppState.syncUI(), 100);
                     } else {
                         alert('Failed to archive/unarchive conversation');
                     }
@@ -407,10 +412,11 @@
         
         // Export conversation
         function exportConversation() {
-            if (!currentConversationId) return;
-            
+            const conversationId = AppState.conversationId;
+            if (!conversationId) return;
+
             // Trigger download
-            window.location.href = `/html/export/${currentConversationId}`;
+            window.location.href = `/html/export/${conversationId}`;
             
             // Show success message briefly
             const exportBtn = document.getElementById('export-button');
@@ -445,37 +451,17 @@
         }
         
         function executeDelete() {
-            if (!currentConversationId) return;
-            
-            fetch(`/html/conversation/${currentConversationId}`, { method: 'DELETE' })
+            const conversationId = AppState.conversationId;
+            if (!conversationId) return;
+
+            fetch(`/html/conversation/${conversationId}`, { method: 'DELETE' })
                 .then(response => {
                     if (response.ok) {
                         // Close modal
                         closeDeleteModal();
-                        
-                        // Clear messages and show welcome message
-                        document.getElementById('messages').innerHTML = `
-                            <div id="welcome-message" class="text-center py-12">
-                                <svg class="w-16 h-16 text-blue-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path>
-                                </svg>
-                                <h2 class="text-2xl font-bold text-gray-300 mb-2">Hello! I'm Loggy.</h2>
-                                <p class="text-gray-400">How can I help you with your Unraid server today?</p>
-                            </div>
-                        `;
-                        
-                        // Hide buttons
-                        document.getElementById('archive-button').classList.add('hidden');
-                        document.getElementById('export-button').classList.add('hidden');
-                        document.getElementById('delete-button').classList.add('hidden');
-                        document.getElementById('active-conversation-title').textContent = 'No conversation selected';
-                        
-                        // Reset current conversation
-                        currentConversationId = null;
-                        currentConversationIsArchived = false;
-                        
-                        // Refresh sidebar
-                        htmx.trigger('body', 'refreshSidebar');
+
+                        // Navigate to home page (clean state)
+                        AppState.navigateToHome();
                     } else {
                         alert('Failed to delete conversation');
                     }
@@ -486,50 +472,47 @@
                 });
         }
         
-        // Auto-scroll to bottom
-        function scrollToBottom() {
+        // Smart auto-scroll to bottom (only if user was already near bottom)
+        function scrollToBottomIfNeeded() {
+            setTimeout(() => {
+                const container = document.getElementById('messages-container');
+                // Check if user was already near the bottom (within 150px)
+                const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 150;
+
+                // Only auto-scroll if user was already at/near bottom
+                if (isNearBottom) {
+                    container.scrollTop = container.scrollHeight;
+                }
+            }, 100);
+        }
+
+        // Force scroll to bottom (used when sending new messages)
+        function forceScrollToBottom() {
             setTimeout(() => {
                 const container = document.getElementById('messages-container');
                 container.scrollTop = container.scrollHeight;
             }, 100);
         }
-        
-        // Observer for new messages (auto-scroll)
+
+        // Observer for new messages (smart auto-scroll)
         const observer = new MutationObserver(() => {
-            scrollToBottom();
+            scrollToBottomIfNeeded();
         });
         observer.observe(document.getElementById('messages'), {
             childList: true,
             subtree: true
         });
         
-        // Handle conversation clicks from sidebar (using event delegation)
-        document.addEventListener('click', (e) => {
-            const convEl = e.target.closest('[data-conversation-id]');
-            if (convEl && !convEl.classList.contains('conversation-active')) {
-                const id = convEl.getAttribute('data-conversation-id');
-                const title = convEl.getAttribute('data-conversation-title');
-                const isArchived = convEl.getAttribute('data-conversation-archived') === 'true';
-                
-                // Update form and buttons immediately (don't wait for HTMX)
-                updateFormAction(id, title, isArchived);
-            }
-        });
+        // Note: Conversation navigation now handled by standard <a href> links
+        // AppState automatically syncs UI state from URL on page load
         
-        // Listen for new conversation created
+        // Handle post-HTMX updates
         document.addEventListener('htmx:afterSwap', (e) => {
             // Convert timestamps after any HTMX swap
             convertAllTimestamps();
-            
-            if (e.detail.target.id === 'messages') {
-                // Check if this was a new conversation response
-                const newConvId = e.detail.xhr.getResponseHeader('X-Conversation-Id');
-                if (newConvId) {
-                    updateFormAction(newConvId, 'New Conversation', false);
-                    // Refresh sidebar to show new conversation
-                    htmx.trigger('#conversations-sidebar', 'load');
-                }
-            }
+
+            // AppState.syncUI() is already called automatically by AppState.init()
+            // No need for manual state management here
         });
         
         // Helper function to convert all timestamps on page

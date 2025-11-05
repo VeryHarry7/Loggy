@@ -1,0 +1,44 @@
+{#
+  Stats Dashboard Component - Usage statistics display
+
+  Parameters:
+    - stats: Dict with statistics data including:
+      - total_conversations: Total number of conversations
+      - total_messages: Total number of messages
+      - total_tokens_used: Total tokens consumed
+      - total_cost: Total cost in USD
+      - database_size_bytes: Database size in bytes
+      - oldest_conversation_date: Date of oldest conversation (optional)
+#}
+
+{% macro render(stats) %}
+{# Convert database size from bytes to MB #}
+{% set database_size_mb = stats['database_size_bytes'] / (1024 * 1024) %}
+
+<div class="space-y-4">
+    <div class="grid grid-cols-2 gap-4">
+        <div class="bg-gray-700 p-4 rounded">
+            <div class="text-gray-400 text-sm">Total Conversations</div>
+            <div class="text-2xl font-bold">{{ stats['total_conversations'] }}</div>
+        </div>
+        <div class="bg-gray-700 p-4 rounded">
+            <div class="text-gray-400 text-sm">Total Messages</div>
+            <div class="text-2xl font-bold">{{ stats['total_messages'] }}</div>
+        </div>
+        <div class="bg-gray-700 p-4 rounded">
+            <div class="text-gray-400 text-sm">Total Tokens</div>
+            <div class="text-2xl font-bold">{{ "{:,}".format(stats['total_tokens_used']) }}</div>
+        </div>
+        <div class="bg-gray-700 p-4 rounded">
+            <div class="text-gray-400 text-sm">Total Cost</div>
+            <div class="text-2xl font-bold">${{ "%.2f" | format(stats['total_cost']) }}</div>
+        </div>
+    </div>
+
+    <div class="bg-gray-700 p-4 rounded">
+        <div class="text-gray-400 text-sm mb-2">Database Info</div>
+        <div class="text-sm">Size: {{ "%.2f" | format(database_size_mb) }} MB</div>
+        <div class="text-sm">Oldest: {{ stats.get('oldest_conversation_date', 'N/A') }}</div>
+    </div>
+</div>
+{% endmacro %}

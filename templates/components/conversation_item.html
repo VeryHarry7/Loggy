@@ -1,0 +1,35 @@
+{#
+  Conversation Item Component - Renders a conversation in the sidebar
+
+  Parameters:
+    - conversation: Conversation object with id, title, updated_at
+    - message_count: Number of messages in the conversation
+    - is_archived: Whether the conversation is archived (default False)
+#}
+
+{% macro render(conversation, message_count, is_archived=False) %}
+{# Truncate title if too long #}
+{% set display_title = conversation.title[:47] + "..." if conversation.title | length > 50 else conversation.title %}
+
+{# Format timestamp for JS processing #}
+{% set timestamp_str = conversation.updated_at | string | replace(' ', 'T') %}
+{% if '.' in timestamp_str %}
+  {% set timestamp_str = timestamp_str.split('.')[0] %}
+{% endif %}
+{% if not timestamp_str.endswith('Z') %}
+  {% set timestamp_str = timestamp_str + 'Z' %}
+{% endif %}
+
+<a href="/?conversation_id={{ conversation.id }}"
+   class="conversation-item block px-2 py-2 mb-1 rounded cursor-pointer hover:bg-gray-700 transition-colors{% if is_archived %} opacity-60{% endif %}"
+   data-conversation-id="{{ conversation.id }}"
+   data-conversation-title="{{ conversation.title }}"
+   data-conversation-archived="{{ 'true' if is_archived else 'false' }}">
+    <div class="text-sm font-medium text-white truncate">{{ display_title }}</div>
+    <div class="text-xs text-gray-400 mt-1">
+        <span class="timestamp-utc" data-timestamp="{{ timestamp_str }}">Loading...</span>
+        <span class="mx-1">•</span>
+        <span>{{ message_count }} message{% if message_count != 1 %}s{% endif %}</span>
+    </div>
+</a>
+{% endmacro %}

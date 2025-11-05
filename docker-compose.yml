@@ -22,12 +22,12 @@ services:
     environment:
       # Load from .env file
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      
+
       # Path configuration (matches volume mounts)
       - DATABASE_PATH=/app/data/conversations.db
-      - LOGS_PATH=/app/logs
+      - LOGS_AGGREGATED_PATH=/app/logs
       - EXPORTS_PATH=/app/exports
-      
+
       # Server configuration
       - TZ=America/Los_Angeles
     

@@ -117,8 +117,8 @@ def create_conversation(
         
         # Load relevant logs
         log_service = LogService()
-        logs = log_service.load_logs_for_message(request.initial_message)
-        
+        logs, source_files = log_service.load_logs_for_message(request.initial_message)
+
         # Get Claude response
         claude_service = ClaudeService()
         response_text, usage_data, log_files = claude_service.chat(
@@ -231,8 +231,8 @@ def send_message(
         
         # Load relevant logs
         log_service = LogService()
-        logs = log_service.load_logs_for_message(request.content)
-        
+        logs, source_files = log_service.load_logs_for_message(request.content)
+
         # Build context with summary if needed
         summary = None
         if message_count > settings.context_message_limit:

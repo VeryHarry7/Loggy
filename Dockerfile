@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY app/ /app/app/
 COPY templates/ /app/templates/
+COPY static/ /app/static/
 
 # Create necessary directories and set permissions
 RUN mkdir -p /app/data /app/logs /app/exports && \

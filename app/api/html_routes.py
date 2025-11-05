@@ -6,6 +6,7 @@ import html
 import traceback
 import time
 import logging
+from jinja2 import Environment, FileSystemLoader
 
 from app.database import get_db_dependency
 from app.services.conversation import ConversationService
@@ -17,60 +18,89 @@ logger = logging.getLogger(__name__)
 
 claude_service = ClaudeService()
 
+# Set up Jinja2 environment for components
+jinja_env = Environment(loader=FileSystemLoader('templates'))
+
 def render_message(role: str, content: str, timestamp: str, tokens: int = 0, cost: float = 0.0, log_files: list = None) -> str:
     """
-    Render a single message as HTML
-    
+    Render a single message using the message component macro
+
     Args:
         role: 'user' or 'assistant'
-        content: Message text (will be escaped)
+        content: Message text (already escaped for security)
         timestamp: ISO format timestamp (UTC)
         tokens: Token count (for assistant messages)
         cost: Cost in USD (for assistant messages)
         log_files: List of log files included (for assistant messages)
     """
-    # Escape content to prevent XSS
-    safe_content = html.escape(content)
-    
-    # Keep timestamp as-is (UTC ISO format), JavaScript will convert to local time
-    formatted_time = str(timestamp).replace(' ', 'T') + 'Z' if not str(timestamp).endswith('Z') else str(timestamp)
-    
-    if role == "user":
-        return f"""
-        <div class="flex justify-end mb-4 message-item">
-            <div class="max-w-2xl">
-                <div class="bg-blue-600 text-white rounded-lg px-4 py-3 shadow-lg">
-                    <div class="whitespace-pre-wrap break-words">{safe_content}</div>
-                </div>
-                <div class="text-xs text-gray-400 mt-1 text-right">
-                    <span class="timestamp-utc" data-timestamp="{formatted_time}">{formatted_time}</span>
-                </div>
-            </div>
-        </div>
-        """
-    else:  # assistant
-        log_badge = ""
-        if log_files and len(log_files) > 0:
-            log_names = html.escape(', '.join(log_files))
-            log_badge = f'<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-900 text-green-200 ml-2" title="{log_names}">📋 {len(log_files)} log{"s" if len(log_files) > 1 else ""}</span>'
-        
-        return f"""
-        <div class="flex justify-start mb-4 message-item">
-            <div class="max-w-2xl">
-                <div class="bg-gray-700 text-white rounded-lg px-4 py-3 shadow-lg">
-                    <div class="whitespace-pre-wrap break-words">{safe_content}</div>
-                </div>
-                <div class="text-xs text-gray-400 mt-1">
-                    <span class="timestamp-utc" data-timestamp="{formatted_time}">{formatted_time}</span>
-                    <span class="mx-1">•</span>
-                    <span>{tokens:,} tokens</span>
-                    <span class="mx-1">•</span>
-                    <span>${cost:.4f}</span>
-                    {log_badge}
-                </div>
-            </div>
-        </div>
-        """
+    # Load the message component template
+    template = jinja_env.get_template('components/message.html')
+
+    # Render the macro
+    return template.module.render(
+        role=role,
+        content=content,
+        timestamp=timestamp,
+        tokens=tokens,
+        cost=cost,
+        log_files=log_files or []
+    )
+
+
+def render_alert(alert_type: str, message: str, dismissible: bool = False) -> str:
+    """
+    Render an alert using the alerts component macro
+
+    Args:
+        alert_type: 'error', 'success', 'warning', or 'info'
+        message: Alert message text (will be escaped by template)
+        dismissible: Whether to show a close button
+    """
+    # Load the alerts component template
+    template = jinja_env.get_template('components/alerts.html')
+
+    # Render the appropriate macro
+    if alert_type == 'error':
+        return template.module.error(message, dismissible)
+    elif alert_type == 'success':
+        return template.module.success(message, dismissible)
+    elif alert_type == 'warning':
+        return template.module.warning(message, dismissible)
+    elif alert_type == 'info':
+        return template.module.info(message, dismissible)
+    else:
+        raise ValueError(f"Invalid alert type: {alert_type}")
+
+
+def render_authorization_popup(services: list, cost_estimate: dict, conversation_id: int) -> str:
+    """
+    Render authorization popup using the authorization_popup component macro
+
+    Args:
+        services: List of service names that need log access
+        cost_estimate: Dict with 'estimated_cost', 'estimated_tokens', 'source_files'
+        conversation_id: ID of the conversation
+    """
+    # Load the authorization popup component template
+    template = jinja_env.get_template('components/authorization_popup.html')
+
+    # Render the macro
+    return template.module.render(services, cost_estimate, conversation_id)
+
+
+def render_stats_dashboard(stats: dict) -> str:
+    """
+    Render stats dashboard using the stats_dashboard component macro
+
+    Args:
+        stats: Dict with statistics data including total_conversations, total_messages,
+               total_tokens_used, total_cost, database_size_bytes, oldest_conversation_date
+    """
+    # Load the stats dashboard component template
+    template = jinja_env.get_template('components/stats_dashboard.html')
+
+    # Render the macro
+    return template.module.render(stats)
 
 
 @router.post("/send-message/{conversation_id}")
@@ -119,27 +149,29 @@ async def send_message(
             content=user_message_obj.content,
             timestamp=user_message_obj.timestamp
         )
-        
-        # Load relevant logs
-        logs_result = LogService.load_logs_for_message(message)
-        
-        if isinstance(logs_result, dict) and logs_result.get("needs_clarification"):
-            # Return clarification request
-            clarification_html = render_message(
-                role="assistant",
-                content=f"What's having issues - {', '.join(logs_result['options'])}?",
-                timestamp=datetime.utcnow().isoformat(),
-                tokens=50,
-                cost=0.0002
+
+        # Check if logs are needed and estimate cost
+        cost_estimate = LogService.estimate_log_cost(message)
+
+        # If logs are needed and cost > $0.01, require authorization
+        if cost_estimate['needs_logs'] and cost_estimate['estimated_cost'] > 0.01:
+            # Return authorization request using component
+            auth_html = render_authorization_popup(
+                services=cost_estimate['services'],
+                cost_estimate=cost_estimate,
+                conversation_id=conversation_id
             )
-            return HTMLResponse(content=user_html + clarification_html)
-        
-        # Get logs dict
-        logs = logs_result if isinstance(logs_result, dict) else {}
-        
+            return HTMLResponse(content=user_html + auth_html)
+
+        # Otherwise, proceed without logs or with low-cost logs
+        logs = {}
+        source_files = []
+        if cost_estimate['needs_logs'] and cost_estimate['estimated_cost'] <= 0.01:
+            logs, source_files = LogService.load_logs_for_message(message)
+
         # Get conversation messages for context
         messages = ConversationService.get_messages(db, conversation_id)
-        
+
         # Call Claude
         response_text, usage_data, log_files_used = claude_service.chat(
             messages=messages[:-1],  # Exclude the message we just added
@@ -185,7 +217,7 @@ async def send_message(
         
     except Exception as e:
         logger.error(f"Error in send_message: {traceback.format_exc()}")
-        error_html = f'<div class="text-red-500 p-4">Error: {html.escape(str(e))}</div>'
+        error_html = render_alert('error', f"Error: {str(e)}")
         return HTMLResponse(content=error_html, status_code=500)
 
 
@@ -214,72 +246,48 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
         # Active conversations section
         if active_convs:
             html_content += '<div class="mb-4"><h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-2">Active</h3>'
-            
+
+            # Load conversation_item component
+            conv_template = jinja_env.get_template('components/conversation_item.html')
+
             for conv in active_convs:
                 messages = ConversationService.get_messages(db, conv.id)
                 msg_count = len(messages)
-                
-                # Escape title for safe display
-                safe_title = html.escape(conv.title[:47] + "..." if len(conv.title) > 50 else conv.title)
-                
-                timestamp_utc = conv.updated_at.strftime('%Y-%m-%dT%H:%M:%SZ') if hasattr(conv.updated_at, 'strftime') else str(conv.updated_at)
-                
-                html_content += f"""
-                <div class="conversation-item px-2 py-2 mb-1 rounded cursor-pointer hover:bg-gray-700 transition-colors"
-                     hx-get="/html/conversation/{conv.id}"
-                     hx-target="#messages"
-                     hx-swap="innerHTML"
-                     data-conversation-id="{conv.id}"
-                     data-conversation-title="{html.escape(conv.title)}"
-                     data-conversation-archived="false">
-                    <div class="text-sm font-medium text-white truncate">{safe_title}</div>
-                    <div class="text-xs text-gray-400 mt-1">
-                        <span class="timestamp-utc" data-timestamp="{timestamp_utc}">Loading...</span>
-                        <span class="mx-1">•</span>
-                        <span>{msg_count} messages</span>
-                    </div>
-                </div>
-                """
-            
+
+                # Render conversation item using component
+                html_content += conv_template.module.render(
+                    conversation=conv,
+                    message_count=msg_count,
+                    is_archived=False
+                )
+
             html_content += '</div>'
         
         # Archived conversations section
         if archived_convs:
             html_content += '<div class="mb-4"><h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-2">📦 Archived</h3>'
-            
+
+            # Load conversation_item component (reuse from above if in same request)
+            conv_template = jinja_env.get_template('components/conversation_item.html')
+
             for conv in archived_convs:
                 messages = ConversationService.get_messages(db, conv.id)
                 msg_count = len(messages)
-                
-                # Escape title for safe display
-                safe_title = html.escape(conv.title[:47] + "..." if len(conv.title) > 50 else conv.title)
-                
-                timestamp_utc = conv.updated_at.strftime('%Y-%m-%dT%H:%M:%SZ') if hasattr(conv.updated_at, 'strftime') else str(conv.updated_at)
-                
-                html_content += f"""
-                <div class="conversation-item px-2 py-2 mb-1 rounded cursor-pointer hover:bg-gray-700 transition-colors opacity-60"
-                     hx-get="/html/conversation/{conv.id}"
-                     hx-target="#messages"
-                     hx-swap="innerHTML"
-                     data-conversation-id="{conv.id}"
-                     data-conversation-title="{html.escape(conv.title)}"
-                     data-conversation-archived="true">
-                    <div class="text-sm font-medium text-white truncate">{safe_title}</div>
-                    <div class="text-xs text-gray-400 mt-1">
-                        <span class="timestamp-utc" data-timestamp="{timestamp_utc}">Loading...</span>
-                        <span class="mx-1">•</span>
-                        <span>{msg_count} messages</span>
-                    </div>
-                </div>
-                """
-            
+
+                # Render conversation item using component
+                html_content += conv_template.module.render(
+                    conversation=conv,
+                    message_count=msg_count,
+                    is_archived=True
+                )
+
             html_content += '</div>'
         
         return HTMLResponse(content=html_content)
         
     except Exception as e:
         logger.error(f"Error loading conversations list: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500 p-2'>Error loading conversations</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error loading conversations'), status_code=500)
 
 
 @router.get("/conversation/{conversation_id}")
@@ -287,36 +295,33 @@ async def load_conversation(conversation_id: int, db: Session = Depends(get_db_d
     """
     Load all messages for a conversation
     """
-    try:
-        # Validate conversation exists
-        conversation = ConversationService.get_conversation(db, conversation_id)
-        if not conversation:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-        
-        # Get all messages
-        messages = ConversationService.get_messages(db, conversation_id)
-        
-        # Build HTML
-        html = ""
-        
-        for msg in messages:
-            import json
-            log_files = json.loads(msg.log_files_included) if msg.log_files_included else []
-            
-            html += render_message(
-                role=msg.role,
-                content=msg.content,
-                timestamp=msg.timestamp,
-                tokens=msg.tokens_used,
-                cost=msg.cost,
-                log_files=log_files
-            )
-        
-        return HTMLResponse(content=html if html else '<div class="text-gray-400 text-center py-8">No messages yet</div>')
-        
-    except Exception as e:
-        logger.error(f"Error loading conversation: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500 p-4'>Error loading conversation</div>", status_code=500)
+    from app.exceptions import NotFoundError
+
+    # Validate conversation exists
+    conversation = ConversationService.get_conversation(db, conversation_id)
+    if not conversation:
+        raise NotFoundError(resource="Conversation", identifier=conversation_id)
+
+    # Get all messages
+    messages = ConversationService.get_messages(db, conversation_id)
+
+    # Build HTML
+    html = ""
+
+    for msg in messages:
+        import json
+        log_files = json.loads(msg.log_files_included) if msg.log_files_included else []
+
+        html += render_message(
+            role=msg.role,
+            content=msg.content,
+            timestamp=msg.timestamp,
+            tokens=msg.tokens_used,
+            cost=msg.cost,
+            log_files=log_files
+        )
+
+    return HTMLResponse(content=html if html else '<div class="text-gray-400 text-center py-8">No messages yet</div>')
 
 
 @router.get("/new-conversation")
@@ -339,7 +344,7 @@ async def new_conversation(db: Session = Depends(get_db_dependency)):
         
     except Exception as e:
         logger.error(f"Error creating conversation: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500'>Error creating conversation</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error creating conversation'), status_code=500)
 
 
 @router.post("/archive/{conversation_id}")
@@ -349,10 +354,10 @@ async def archive_conversation(conversation_id: int, db: Session = Depends(get_d
     """
     try:
         ConversationService.archive_conversation(db, conversation_id)
-        return HTMLResponse(content="<div class='text-green-500'>Archived</div>")
+        return HTMLResponse(content=render_alert('success', 'Archived'))
     except Exception as e:
         logger.error(f"Error archiving conversation: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500'>Error</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error archiving conversation'), status_code=500)
 
 
 @router.post("/unarchive/{conversation_id}")
@@ -362,10 +367,10 @@ async def unarchive_conversation(conversation_id: int, db: Session = Depends(get
     """
     try:
         ConversationService.unarchive_conversation(db, conversation_id)
-        return HTMLResponse(content="<div class='text-green-500'>Unarchived</div>")
+        return HTMLResponse(content=render_alert('success', 'Unarchived'))
     except Exception as e:
         logger.error(f"Error unarchiving conversation: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500'>Error</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error unarchiving conversation'), status_code=500)
 
 
 @router.delete("/conversation/{conversation_id}")
@@ -375,10 +380,10 @@ async def delete_conversation(conversation_id: int, db: Session = Depends(get_db
     """
     try:
         ConversationService.delete_conversation(db, conversation_id)
-        return HTMLResponse(content="<div class='text-green-500'>Deleted</div>")
+        return HTMLResponse(content=render_alert('success', 'Deleted'))
     except Exception as e:
         logger.error(f"Error deleting conversation: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500'>Error</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error deleting conversation'), status_code=500)
 
 
 @router.get("/export/{conversation_id}")
@@ -433,38 +438,164 @@ async def get_stats(db: Session = Depends(get_db_dependency)):
     """
     try:
         stats = ConversationService.get_stats(db)
-        
-        html_content = f"""
-        <div class="space-y-4">
-            <div class="grid grid-cols-2 gap-4">
-                <div class="bg-gray-700 p-4 rounded">
-                    <div class="text-gray-400 text-sm">Total Conversations</div>
-                    <div class="text-2xl font-bold">{stats['total_conversations']}</div>
-                </div>
-                <div class="bg-gray-700 p-4 rounded">
-                    <div class="text-gray-400 text-sm">Total Messages</div>
-                    <div class="text-2xl font-bold">{stats['total_messages']}</div>
-                </div>
-                <div class="bg-gray-700 p-4 rounded">
-                    <div class="text-gray-400 text-sm">Total Tokens</div>
-                    <div class="text-2xl font-bold">{stats['total_tokens']:,}</div>
-                </div>
-                <div class="bg-gray-700 p-4 rounded">
-                    <div class="text-gray-400 text-sm">Total Cost</div>
-                    <div class="text-2xl font-bold">${stats['total_cost']:.2f}</div>
-                </div>
-            </div>
-            
-            <div class="bg-gray-700 p-4 rounded">
-                <div class="text-gray-400 text-sm mb-2">Database Info</div>
-                <div class="text-sm">Size: {stats['database_size_mb']:.2f} MB</div>
-                <div class="text-sm">Oldest: {stats.get('oldest_conversation_date', 'N/A')}</div>
-            </div>
-        </div>
-        """
-        
+        html_content = render_stats_dashboard(stats)
         return HTMLResponse(content=html_content)
         
     except Exception as e:
         logger.error(f"Error getting stats: {traceback.format_exc()}")
-        return HTMLResponse(content="<div class='text-red-500'>Error loading stats</div>", status_code=500)
+        return HTMLResponse(content=render_alert('error', 'Error loading stats'), status_code=500)
+
+
+@router.post("/authorize-logs/{conversation_id}")
+async def authorize_logs(
+    conversation_id: int,
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    User authorized log access - proceed with loading logs and calling Claude
+    """
+    try:
+        request_start_time = time.time()
+
+        # Get conversation
+        conversation = ConversationService.get_conversation(db, conversation_id)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Get the last user message (the one that triggered authorization)
+        messages = ConversationService.get_messages(db, conversation_id)
+        last_user_msg = None
+        for msg in reversed(messages):
+            if msg.role == "user":
+                last_user_msg = msg
+                break
+
+        if not last_user_msg:
+            raise HTTPException(status_code=400, detail="No user message found")
+
+        # Load logs for the user's question
+        logs, source_files = LogService.load_logs_for_message(last_user_msg.content)
+
+        # Call Claude with logs
+        response_text, usage_data, log_files_used = claude_service.chat(
+            messages=messages,
+            new_message=last_user_msg.content,
+            logs=logs,
+            summary=conversation.summary
+        )
+
+        # Store assistant response
+        assistant_message_obj = ConversationService.add_message(
+            db=db,
+            conversation_id=conversation_id,
+            role="assistant",
+            content=response_text,
+            tokens_used=usage_data['total_tokens'],
+            cost=usage_data['total_cost'],
+            log_files_included=log_files_used
+        )
+
+        # Update conversation totals
+        ConversationService.update_conversation(
+            db,
+            conversation_id,
+            total_tokens=conversation.total_tokens + usage_data['total_tokens'],
+            total_cost=conversation.total_cost + usage_data['total_cost']
+        )
+
+        # Render assistant message HTML
+        assistant_html = render_message(
+            role="assistant",
+            content=assistant_message_obj.content,
+            timestamp=assistant_message_obj.timestamp,
+            tokens=assistant_message_obj.tokens_used,
+            cost=assistant_message_obj.cost,
+            log_files=log_files_used
+        )
+
+        # Log completion
+        total_time = time.time() - request_start_time
+        logger.info(f"[PERF] ✅ Authorized log analysis completed in {total_time:.2f}s | Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}")
+
+        return HTMLResponse(content=assistant_html)
+
+    except Exception as e:
+        logger.error(f"Error in authorize_logs: {traceback.format_exc()}")
+        error_html = render_alert('error', f"Error: {str(e)}")
+        return HTMLResponse(content=error_html, status_code=500)
+
+
+@router.post("/cancel-logs/{conversation_id}")
+async def cancel_logs(
+    conversation_id: int,
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    User cancelled log access - respond without logs
+    """
+    try:
+        # Get conversation
+        conversation = ConversationService.get_conversation(db, conversation_id)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Get the last user message
+        messages = ConversationService.get_messages(db, conversation_id)
+        last_user_msg = None
+        for msg in reversed(messages):
+            if msg.role == "user":
+                last_user_msg = msg
+                break
+
+        if not last_user_msg:
+            raise HTTPException(status_code=400, detail="No user message found")
+
+        # Call Claude WITHOUT logs, but tell it the user declined
+        # Prepend a system note to the user's message so Claude knows logs were declined
+        message_with_context = f"[SYSTEM NOTE: The user declined to authorize log access for this request.]\n\nUser's question: {last_user_msg.content}"
+
+        response_text, usage_data, log_files_used = claude_service.chat(
+            messages=messages,
+            new_message=message_with_context,
+            logs={},  # No logs
+            summary=conversation.summary
+        )
+
+        # Store assistant response
+        assistant_message_obj = ConversationService.add_message(
+            db=db,
+            conversation_id=conversation_id,
+            role="assistant",
+            content=response_text,
+            tokens_used=usage_data['total_tokens'],
+            cost=usage_data['total_cost'],
+            log_files_included=[]
+        )
+
+        # Update conversation totals
+        ConversationService.update_conversation(
+            db,
+            conversation_id,
+            total_tokens=conversation.total_tokens + usage_data['total_tokens'],
+            total_cost=conversation.total_cost + usage_data['total_cost']
+        )
+
+        # Render assistant message HTML
+        assistant_html = render_message(
+            role="assistant",
+            content=assistant_message_obj.content,
+            timestamp=assistant_message_obj.timestamp,
+            tokens=assistant_message_obj.tokens_used,
+            cost=assistant_message_obj.cost,
+            log_files=[]
+        )
+
+        logger.info(f"[INFO] User cancelled log access for conversation {conversation_id}")
+
+        return HTMLResponse(content=assistant_html)
+
+    except Exception as e:
+        logger.error(f"Error in cancel_logs: {traceback.format_exc()}")
+        error_html = render_alert('error', f"Error: {str(e)}")
+        return HTMLResponse(content=error_html, status_code=500)
+

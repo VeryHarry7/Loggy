@@ -17,16 +17,17 @@ class LogService:
     
     # Keyword mapping for smart log selection (from PRD)
     KEYWORD_MAP = {
-        'jellyfin': ['jellyfin', 'transcode', 'playback', 'ffmpeg', 'codec', 'media'],
-        'sabnzbd': ['sabnzbd', 'download', 'usenet', 'nzb', 'par2'],
-        'radarr': ['radarr', 'movie', 'import', 'quality'],
-        'sonarr': ['sonarr', 'episode', 'series', 'tv', 'show'],
-        'prowlarr': ['prowlarr', 'indexer', 'search'],
-        'syslog': ['disk', 'array', 'parity', 'smart', 'temperature', 'syslog'],
-        'network': ['network', 'connection', 'ethernet', 'wifi'],
-        'gpu': ['gpu', 'arc', 'intel', 'transcode', 'quicksync', 'dri', 'i915'],
-        'docker': ['docker', 'container'],
-        'llama': ['llama', 'ollama', 'llm', 'inference']
+        'jellyfin': ['jellyfin', 'transcode', 'playback', 'ffmpeg', 'codec', 'media', 'trickplay', 'thumbnail', 'library', 'scan', 'metadata'],
+        'sabnzbd': ['sabnzbd', 'download', 'usenet', 'nzb', 'par2', 'repair', 'extract', 'unpack'],
+        'radarr': ['radarr', 'movie', 'import', 'quality', 'rename', 'upgrade'],
+        'sonarr': ['sonarr', 'episode', 'series', 'tv', 'show', 'rename', 'upgrade'],
+        'prowlarr': ['prowlarr', 'indexer', 'search', 'query'],
+        'jellyseerr': ['jellyseerr', 'request', 'approval', 'notification'],
+        'syslog': ['disk', 'array', 'parity', 'smart', 'temperature', 'syslog', 'mount', 'filesystem'],
+        'network': ['network', 'connection', 'ethernet', 'wifi', 'dns', 'ping', 'latency'],
+        'gpu': ['gpu', 'arc', 'intel', 'transcode', 'quicksync', 'dri', 'i915', 'vaapi', 'hwaccel'],
+        'docker': ['docker', 'container', 'compose', 'image', 'volume'],
+        'llama': ['llama', 'ollama', 'llm', 'inference', 'model']
     }
     
     # Keywords that indicate no logs are needed (stats/general questions)
@@ -59,7 +60,10 @@ class LogService:
                 return []  # No logs needed!
         
         # Check for service-specific keywords
-        
+        for service, keywords in LogService.KEYWORD_MAP.items():
+            if any(keyword in message_lower for keyword in keywords):
+                relevant_services.add(service)
+
         # Smart fallback: If no keywords matched, just send system logs
         # (instead of ALL services which was causing $0.21 requests)
         if not relevant_services:
@@ -72,11 +76,20 @@ class LogService:
         """
         Get path to log file for a service and date.
         Date format: YYYYMMDD (defaults to today)
+
+        Security: Sanitizes service name to prevent path traversal attacks.
         """
+        # Sanitize service name: only allow alphanumeric, dash, and underscore
+        safe_service = re.sub(r'[^a-zA-Z0-9_-]', '', service)
+
+        # Return None if service name becomes empty after sanitization
+        if not safe_service:
+            return None
+
         if date is None:
             date = datetime.utcnow().strftime('%Y%m%d')
-        
-        log_file = f"{service}-{date}.log"
+
+        log_file = f"{safe_service}-{date}.log"
         log_path = os.path.join(settings.logs_aggregated_path, log_file)
         
         if os.path.exists(log_path):
@@ -116,25 +129,43 @@ class LogService:
         """
         Parse a log line into structured data.
         Returns: {time, level, service, message} or None if unparseable
+
+        Supports multiple log formats:
+        - [2025-01-01T12:00:00Z] [ERROR] message
+        - 2025-01-01 12:00:00 ERROR: message
+        - Jan  1 12:00:00 ERROR message
+        - Docker format: timestamp [ERROR] message
         """
-        # Try to match: [timestamp] [LEVEL] message
+        # Format 1: [ISO timestamp] [LEVEL] message (most common)
         match = re.match(r'\[([\d\-T:Z\.]+)\].*?\[(ERR|ERROR|WARN|WARNING|CRITICAL|FAIL|EXCEPTION)\]\s*(.*)', line, re.IGNORECASE)
         if match:
             timestamp_str, level, message = match.groups()
             try:
-                # Parse timestamp
                 timestamp_str = timestamp_str.replace('Z', '+00:00')
                 time = datetime.fromisoformat(timestamp_str)
-                
-                return {
-                    'time': time,
-                    'level': level.upper(),
-                    'message': message.strip(),
-                    'raw': line
-                }
+                return {'time': time, 'level': level.upper(), 'message': message.strip(), 'raw': line}
             except:
                 pass
-        
+
+        # Format 2: YYYY-MM-DD HH:MM:SS LEVEL: message
+        match = re.match(r'(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s+(ERR|ERROR|WARN|WARNING|CRITICAL|FAIL|EXCEPTION)[:\s]+(.*)', line, re.IGNORECASE)
+        if match:
+            timestamp_str, level, message = match.groups()
+            try:
+                time = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S')
+                return {'time': time, 'level': level.upper(), 'message': message.strip(), 'raw': line}
+            except:
+                pass
+
+        # Format 3: Any line containing error keywords (fallback)
+        # Use current time as placeholder, extract message
+        error_keywords = ['ERROR', 'WARN', 'WARNING', 'CRITICAL', 'FAIL', 'EXCEPTION']
+        line_upper = line.upper()
+        for keyword in error_keywords:
+            if keyword in line_upper:
+                # Use a recent time as placeholder (won't affect deduplication logic)
+                return {'time': datetime.utcnow(), 'level': keyword, 'message': line.strip(), 'raw': line}
+
         return None
     
     @staticmethod
@@ -278,6 +309,65 @@ class LogService:
         return summary
     
     @staticmethod
+    def estimate_log_cost(user_message: str) -> Dict:
+        """
+        Estimate the cost of loading logs for a message WITHOUT actually loading them.
+        Returns: {
+            'services': [...],
+            'estimated_tokens': int,
+            'estimated_cost': float,
+            'source_files': [...]
+        }
+        """
+        relevant_services = LogService.identify_relevant_services(user_message)
+
+        if not relevant_services:
+            return {
+                'services': [],
+                'estimated_tokens': 0,
+                'estimated_cost': 0.0,
+                'source_files': [],
+                'needs_logs': False
+            }
+
+        # Check which log files exist and their sizes
+        today = datetime.utcnow().strftime('%Y%m%d')
+        yesterday = (datetime.utcnow() - timedelta(days=1)).strftime('%Y%m%d')
+
+        total_size_kb = 0
+        source_files = []
+
+        for service in relevant_services:
+            log_path = LogService.get_log_file_path(service, today)
+            if not log_path:
+                log_path = LogService.get_log_file_path(service, yesterday)
+
+            if log_path and os.path.exists(log_path):
+                file_size_kb = os.path.getsize(log_path) / 1024
+                # After preprocessing, logs are typically 10-15% of original size
+                estimated_processed_kb = file_size_kb * 0.12
+                total_size_kb += estimated_processed_kb
+                source_files.append(os.path.basename(log_path))
+
+        # Rough estimate: 1KB ≈ 300 tokens (conservative)
+        estimated_tokens = int(total_size_kb * 300)
+
+        # Add base context tokens (system prompt, conversation history, etc.)
+        estimated_tokens += 2000  # Base overhead
+
+        # Calculate cost (input tokens only, since logs are input)
+        # $3 per million input tokens
+        estimated_cost = (estimated_tokens / 1_000_000) * 3.00
+
+        return {
+            'services': relevant_services,
+            'estimated_tokens': estimated_tokens,
+            'estimated_cost': estimated_cost,
+            'source_files': source_files,
+            'needs_logs': len(source_files) > 0
+        }
+
+    @staticmethod
     def load_logs_for_message(user_message: str, max_size_kb: int = 500) -> Tuple[Dict[str, str], List[str]]:
         """
         Load relevant logs based on user message.
@@ -330,10 +420,14 @@ class LogService:
         # NEW: Preprocess the raw logs into intelligent summary
         if raw_logs:
             preprocessed = LogService.preprocess_logs(raw_logs)
-            
-            # Return as single "summary" entry instead of multiple files
+
+            # Return as single summary entry with clear labeling
+            # Include source files in the summary header
+            sources_text = f"Source files: {', '.join(source_filenames)}" if source_filenames else ""
+            final_summary = f"{sources_text}\n\n{preprocessed}" if sources_text else preprocessed
+
             return {
-                'intelligent_summary': preprocessed
+                'ANALYZED_LOGS.txt': final_summary
             }, source_filenames
         
         return {}, []

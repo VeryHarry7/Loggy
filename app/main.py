@@ -4,30 +4,29 @@ Main FastAPI application entry point.
 """
 import logging
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
-from fastapi import Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from contextlib import asynccontextmanager
+from sqlalchemy.orm import Session
 
-from app.database import init_db
+from app.database import init_db, get_db_dependency
 from app.api.routes import router as api_router
 from app.api.html_routes import router as html_router
 from app.config import settings
+from app.error_handlers import register_error_handlers
+from app.logging_config import configure_logging, CorrelationIdMiddleware
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.StreamHandler()  # Output to console
-    ]
+# Configure structured logging
+configure_logging(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    json_format=os.getenv("LOG_FORMAT", "json") == "json"
 )
 
 # Get logger for this module
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("loggy.main")
 
 # Lifespan context manager for startup/shutdown
 @asynccontextmanager
@@ -45,6 +44,12 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+# Register error handlers for consistent error responses
+register_error_handlers(app)
+
+# Add correlation ID middleware for request tracing
+app.add_middleware(CorrelationIdMiddleware)
 
 # CORS configuration - SECURED
 # Determine allowed origins
@@ -66,7 +71,7 @@ app.add_middleware(
 )
 
 # Mount static files (CSS, JS)
-# app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Templates
 templates = Jinja2Templates(directory="templates")
@@ -77,9 +82,25 @@ app.include_router(html_router, prefix="/html")
 
 # Frontend routes
 @app.get("/", response_class=HTMLResponse)
-async def home(request: Request):
+async def home(request: Request, conversation_id: int = None, db: Session = Depends(get_db_dependency)):
     """Main chat interface"""
-    return templates.TemplateResponse("index.html", {"request": request})
+    from app.services.conversation import ConversationService
+
+    # Pass conversation_id to template (can be None for welcome screen)
+    # Conversation will be created only when user explicitly requests it
+    conversation = None
+    if conversation_id:
+        conversation = ConversationService.get_conversation(db, conversation_id)
+        if not conversation:
+            # Conversation doesn't exist - redirect to home without conversation_id
+            logger.warning(f"Attempted to access non-existent conversation {conversation_id}, redirecting to home")
+            return RedirectResponse(url="/", status_code=302)
+
+    return templates.TemplateResponse("index.html", {
+        "request": request,
+        "conversation_id": conversation_id,
+        "conversation": conversation
+    })
 
 @app.get("/health")
 async def health_check():

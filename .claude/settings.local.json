@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(tree:*)",
+      "Bash(sqlite3:*)",
+      "Bash(python3:*)",
+      "Bash(venv/bin/python:*)",
+      "Bash(/workspace/venv/bin/python3:*)",
+      "Bash(cat:*)",
+      "Bash(find:*)",
+      "Bash(docker ps:*)",
+      "Bash(lsof:*)",
+      "Bash(docker logs:*)",
+      "Bash(docker compose:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
