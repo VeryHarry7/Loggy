@@ -10,6 +10,7 @@ from fastapi import Request, status
 from fastapi.responses import JSONResponse, HTMLResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from slowapi.errors import RateLimitExceeded
 
 from app.exceptions import LoggyError
 
@@ -21,6 +22,17 @@ def is_htmx_request(request: Request) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
+def wants_html(request: Request) -> bool:
+    """Check if the request wants HTML response (HTMX or browser)."""
+    # HTMX requests
+    if request.headers.get("HX-Request") == "true":
+        return True
+
+    # Browser requests (check Accept header)
+    accept = request.headers.get("Accept", "")
+    return "text/html" in accept or "*/*" in accept
+
+
 def render_error_html(
     title: str,
     message: str,
@@ -29,7 +41,7 @@ def render_error_html(
     show_retry: bool = True
 ) -> str:
     """
-    Render an error message as HTML for HTMX responses.
+    Render an error message as HTML fragment for HTMX responses.
 
     Args:
         title: Error title (e.g., "Connection Error")
@@ -39,7 +51,7 @@ def render_error_html(
         show_retry: Whether to show a retry button
 
     Returns:
-        HTML string with error message
+        HTML string with error message (fragment only)
     """
     # Color scheme based on status code
     if status_code >= 500:
@@ -96,11 +108,60 @@ def render_error_html(
     """
 
 
+def render_error_page(
+    title: str,
+    message: str,
+    status_code: int,
+    details: str = None
+) -> str:
+    """
+    Render a full HTML error page for browser requests.
+
+    Args:
+        title: Error title
+        message: User-friendly error message
+        status_code: HTTP status code
+        details: Optional technical details
+
+    Returns:
+        Complete HTML page with error
+    """
+    error_fragment = render_error_html(title, message, status_code, details, show_retry=True)
+
+    return f"""
+    <!DOCTYPE html>
+    <html class="dark">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>{title} - Loggy</title>
+        <script src="https://cdn.tailwindcss.com"></script>
+        <style>
+            .fade-in {{ animation: fadeIn 0.3s ease-in; }}
+            @keyframes fadeIn {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
+        </style>
+    </head>
+    <body class="bg-gray-900 text-gray-100 min-h-screen flex items-center justify-center p-6">
+        <div class="max-w-4xl w-full">
+            <div class="text-center mb-6">
+                <h1 class="text-3xl font-bold text-blue-500">Loggy</h1>
+                <p class="text-gray-400 mt-2">Unraid Log Analysis</p>
+            </div>
+            {error_fragment}
+            <div class="text-center mt-6">
+                <a href="/" class="text-blue-400 hover:text-blue-300 underline">← Back to Home</a>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
 async def loggy_error_handler(request: Request, exc: LoggyError) -> Union[JSONResponse, HTMLResponse]:
     """
     Handle custom LoggyError exceptions.
 
-    Returns JSON for API requests, HTML for HTMX requests.
+    Returns JSON for API requests, HTML for browser/HTMX requests.
     """
     # Log the error with full context
     logger.error(
@@ -115,15 +176,28 @@ async def loggy_error_handler(request: Request, exc: LoggyError) -> Union[JSONRe
         exc_info=True
     )
 
-    # HTMX request - return HTML
-    if is_htmx_request(request):
-        error_html = render_error_html(
-            title=exc.__class__.__name__.replace("Error", " Error"),
-            message=exc.user_message,
-            status_code=exc.status_code,
-            details=str(exc.details) if exc.details else None,
-            show_retry=exc.status_code >= 500
-        )
+    # HTML request (HTMX or browser)
+    if wants_html(request):
+        title = exc.__class__.__name__.replace("Error", " Error")
+
+        # HTMX request - return fragment
+        if is_htmx_request(request):
+            error_html = render_error_html(
+                title=title,
+                message=exc.user_message,
+                status_code=exc.status_code,
+                details=str(exc.details) if exc.details else None,
+                show_retry=exc.status_code >= 500
+            )
+        else:
+            # Browser request - return full page
+            error_html = render_error_page(
+                title=title,
+                message=exc.user_message,
+                status_code=exc.status_code,
+                details=str(exc.details) if exc.details else None
+            )
+
         return HTMLResponse(content=error_html, status_code=exc.status_code)
 
     # API request - return JSON
@@ -156,15 +230,26 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
     error_message = "Invalid request: " + "; ".join(formatted_errors)
 
-    # HTMX request - return HTML
-    if is_htmx_request(request):
-        error_html = render_error_html(
-            title="Validation Error",
-            message=error_message,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            details=str(errors),
-            show_retry=False
-        )
+    # HTML request (HTMX or browser)
+    if wants_html(request):
+        if is_htmx_request(request):
+            # HTMX - return fragment
+            error_html = render_error_html(
+                title="Validation Error",
+                message=error_message,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                details=str(errors),
+                show_retry=False
+            )
+        else:
+            # Browser - return full page
+            error_html = render_error_page(
+                title="Validation Error",
+                message=error_message,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                details=str(errors)
+            )
+
         return HTMLResponse(content=error_html, status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
     # API request - return JSON
@@ -187,8 +272,8 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
         extra={"status_code": exc.status_code, "method": request.method}
     )
 
-    # HTMX request - return HTML
-    if is_htmx_request(request):
+    # HTML request (HTMX or browser)
+    if wants_html(request):
         title_map = {
             404: "Not Found",
             403: "Forbidden",
@@ -198,12 +283,22 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
         }
         title = title_map.get(exc.status_code, f"Error {exc.status_code}")
 
-        error_html = render_error_html(
-            title=title,
-            message=str(exc.detail),
-            status_code=exc.status_code,
-            show_retry=exc.status_code >= 500
-        )
+        if is_htmx_request(request):
+            # HTMX - return fragment
+            error_html = render_error_html(
+                title=title,
+                message=str(exc.detail),
+                status_code=exc.status_code,
+                show_retry=exc.status_code >= 500
+            )
+        else:
+            # Browser - return full page
+            error_html = render_error_page(
+                title=title,
+                message=str(exc.detail),
+                status_code=exc.status_code
+            )
+
         return HTMLResponse(content=error_html, status_code=exc.status_code)
 
     # API request - return JSON
@@ -229,15 +324,26 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Union
         exc_info=True
     )
 
-    # HTMX request - return HTML
-    if is_htmx_request(request):
-        error_html = render_error_html(
-            title="Unexpected Error",
-            message="An unexpected error occurred. The development team has been notified.",
-            status_code=500,
-            details=f"{type(exc).__name__}: {str(exc)}",
-            show_retry=True
-        )
+    # HTML request (HTMX or browser)
+    if wants_html(request):
+        if is_htmx_request(request):
+            # HTMX - return fragment
+            error_html = render_error_html(
+                title="Unexpected Error",
+                message="An unexpected error occurred. The development team has been notified.",
+                status_code=500,
+                details=f"{type(exc).__name__}: {str(exc)}",
+                show_retry=True
+            )
+        else:
+            # Browser - return full page
+            error_html = render_error_page(
+                title="Unexpected Error",
+                message="An unexpected error occurred. The development team has been notified.",
+                status_code=500,
+                details=f"{type(exc).__name__}: {str(exc)}"
+            )
+
         return HTMLResponse(content=error_html, status_code=500)
 
     # API request - return JSON
@@ -247,6 +353,56 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Union
             "error": "InternalServerError",
             "message": "An unexpected error occurred. Please try again later.",
             "details": {"exception_type": type(exc).__name__}
+        }
+    )
+
+
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> Union[JSONResponse, HTMLResponse]:
+    """
+    Handle rate limit exceeded errors.
+    Returns HTML for browser/HTMX, JSON for API requests.
+    """
+    logger.warning(
+        f"Rate limit exceeded on {request.url.path}",
+        extra={
+            "path": request.url.path,
+            "method": request.method,
+            "client_ip": request.client.host
+        }
+    )
+
+    message = "You've sent too many requests. Please wait a moment and try again."
+    details = "Rate limits help protect the service from abuse. Please wait a minute and try again."
+
+    # HTML request (HTMX or browser)
+    if wants_html(request):
+        if is_htmx_request(request):
+            # HTMX - return fragment
+            error_html = render_error_html(
+                title="Rate Limit Exceeded",
+                message=message,
+                status_code=429,
+                details=details,
+                show_retry=False
+            )
+        else:
+            # Browser - return full page
+            error_html = render_error_page(
+                title="Rate Limit Exceeded",
+                message=message,
+                status_code=429,
+                details=details
+            )
+
+        return HTMLResponse(content=error_html, status_code=429)
+
+    # API request - return JSON
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": "RateLimitExceeded",
+            "message": message,
+            "status_code": 429
         }
     )
 
@@ -265,6 +421,9 @@ def register_error_handlers(app):
 
     # HTTP exceptions
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+
+    # Rate limit errors (must be before catch-all)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
     # Catch-all for unexpected errors
     app.add_exception_handler(Exception, unhandled_exception_handler)

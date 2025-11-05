@@ -91,10 +91,23 @@ class LogService:
 
         log_file = f"{safe_service}-{date}.log"
         log_path = os.path.join(settings.logs_aggregated_path, log_file)
-        
+
+        # Defense-in-depth: Verify final path is within allowed directory
+        # This prevents path traversal even if regex sanitization is bypassed
+        try:
+            real_log_path = os.path.abspath(log_path)
+            real_allowed_dir = os.path.abspath(settings.logs_aggregated_path)
+
+            if not real_log_path.startswith(real_allowed_dir + os.sep):
+                logger.warning(f"Path traversal attempt detected: {log_path} escapes {real_allowed_dir}")
+                return None
+        except (ValueError, OSError) as e:
+            logger.error(f"Error validating log path: {e}")
+            return None
+
         if os.path.exists(log_path):
             return log_path
-        
+
         return None
     
     @staticmethod

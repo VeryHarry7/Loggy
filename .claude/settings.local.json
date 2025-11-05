@@ -12,7 +12,13 @@
       "Bash(lsof:*)",
       "Bash(docker logs:*)",
       "Bash(docker compose:*)",
-      "Bash(git log:*)"
+      "Bash(git log:*)",
+      "Bash(docker-compose build:*)",
+      "Bash(docker-compose logs:*)",
+      "Bash(git --version:*)",
+      "Bash(git config:*)",
+      "Bash(docker:*)",
+      "Bash(git add:*)"
     ],
     "deny": [],
     "ask": []

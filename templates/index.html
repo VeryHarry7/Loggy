@@ -322,14 +322,24 @@
 
             // Check for errors
             if (event.detail.xhr.status !== 200) {
-                const errorDiv = document.createElement('div');
-                errorDiv.className = 'flex justify-center mb-4 fade-in';
-                errorDiv.innerHTML = `
-                    <div class="bg-red-900 border border-red-700 text-red-200 px-4 py-3 rounded-lg max-w-3xl">
-                        <strong>Error:</strong> Failed to send message. Please try again.
-                    </div>
-                `;
-                document.getElementById('messages').appendChild(errorDiv);
+                // Check if the response contains a specific error message (HTML)
+                // Our error handlers return styled error HTML, so check for that
+                const responseText = event.detail.xhr.responseText || '';
+                const hasSpecificError = responseText.includes('bg-red-900') ||
+                                        responseText.includes('bg-yellow-900') ||
+                                        responseText.includes('bg-blue-900');
+
+                // Only show generic error if server didn't return a specific error message
+                if (!hasSpecificError) {
+                    const errorDiv = document.createElement('div');
+                    errorDiv.className = 'flex justify-center mb-4 fade-in';
+                    errorDiv.innerHTML = `
+                        <div class="bg-red-900 border border-red-700 text-red-200 px-4 py-3 rounded-lg max-w-3xl">
+                            <strong>Error:</strong> Failed to send message. Please try again.
+                        </div>
+                    `;
+                    document.getElementById('messages').appendChild(errorDiv);
+                }
             } else {
                 // Success - refresh sidebar to update conversation timestamps
                 htmx.trigger('body', 'refreshSidebar');
@@ -505,7 +515,17 @@
         
         // Note: Conversation navigation now handled by standard <a href> links
         // AppState automatically syncs UI state from URL on page load
-        
+
+        // Force HTMX to swap content even on error responses (4xx, 5xx)
+        // This allows error messages to be displayed in the UI
+        document.addEventListener('htmx:beforeSwap', (e) => {
+            // If response is an error (4xx, 5xx), still swap the content
+            if (e.detail.xhr.status >= 400) {
+                e.detail.shouldSwap = true;
+                e.detail.isError = false; // Prevent HTMX from triggering error events
+            }
+        });
+
         // Handle post-HTMX updates
         document.addEventListener('htmx:afterSwap', (e) => {
             // Convert timestamps after any HTMX swap

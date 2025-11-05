@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from app.database import init_db, get_db_dependency
 from app.api.routes import router as api_router
@@ -44,6 +46,11 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+# Configure rate limiting
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+# Rate limit error handler is registered in error_handlers.py
 
 # Register error handlers for consistent error responses
 register_error_handlers(app)
@@ -85,6 +92,16 @@ app.include_router(html_router, prefix="/html")
 async def home(request: Request, conversation_id: int = None, db: Session = Depends(get_db_dependency)):
     """Main chat interface"""
     from app.services.conversation import ConversationService
+    from app.exceptions import ValidationError
+
+    # Validate conversation_id if provided
+    if conversation_id is not None:
+        if conversation_id < 1:
+            logger.warning(f"Invalid conversation_id {conversation_id} provided, must be >= 1")
+            raise ValidationError(
+                message=f"Invalid conversation ID: {conversation_id}",
+                details={"conversation_id": conversation_id, "constraint": "must be >= 1"}
+            )
 
     # Pass conversation_id to template (can be None for welcome screen)
     # Conversation will be created only when user explicitly requests it
@@ -92,9 +109,10 @@ async def home(request: Request, conversation_id: int = None, db: Session = Depe
     if conversation_id:
         conversation = ConversationService.get_conversation(db, conversation_id)
         if not conversation:
-            # Conversation doesn't exist - redirect to home without conversation_id
-            logger.warning(f"Attempted to access non-existent conversation {conversation_id}, redirecting to home")
-            return RedirectResponse(url="/", status_code=302)
+            # Conversation doesn't exist - show error instead of silent redirect
+            logger.warning(f"Attempted to access non-existent conversation {conversation_id}")
+            from app.exceptions import NotFoundError
+            raise NotFoundError(resource="Conversation", identifier=conversation_id)
 
     return templates.TemplateResponse("index.html", {
         "request": request,

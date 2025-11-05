@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Path
 from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from datetime import datetime
@@ -7,6 +7,8 @@ import traceback
 import time
 import logging
 from jinja2 import Environment, FileSystemLoader
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from app.database import get_db_dependency
 from app.services.conversation import ConversationService
@@ -15,6 +17,9 @@ from app.services.logs import LogService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Rate limiter instance
+limiter = Limiter(key_func=get_remote_address)
 
 claude_service = ClaudeService()
 
@@ -104,9 +109,11 @@ def render_stats_dashboard(stats: dict) -> str:
 
 
 @router.post("/send-message/{conversation_id}")
+@limiter.limit("5/minute")
 async def send_message(
-    conversation_id: int,
-    message: str = Form(...),
+    request: Request,
+    conversation_id: int = Path(..., ge=1),
+    message: str = Form(..., min_length=1, max_length=5000),
     db: Session = Depends(get_db_dependency)
 ):
     """
@@ -291,7 +298,7 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
 
 
 @router.get("/conversation/{conversation_id}")
-async def load_conversation(conversation_id: int, db: Session = Depends(get_db_dependency)):
+async def load_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
     Load all messages for a conversation
     """
@@ -325,7 +332,8 @@ async def load_conversation(conversation_id: int, db: Session = Depends(get_db_d
 
 
 @router.get("/new-conversation")
-async def new_conversation(db: Session = Depends(get_db_dependency)):
+@limiter.limit("3/minute")
+async def new_conversation(request: Request, db: Session = Depends(get_db_dependency)):
     """
     Create a new conversation and return its ID
     """
@@ -348,7 +356,7 @@ async def new_conversation(db: Session = Depends(get_db_dependency)):
 
 
 @router.post("/archive/{conversation_id}")
-async def archive_conversation(conversation_id: int, db: Session = Depends(get_db_dependency)):
+async def archive_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
     Archive a conversation
     """
@@ -361,7 +369,7 @@ async def archive_conversation(conversation_id: int, db: Session = Depends(get_d
 
 
 @router.post("/unarchive/{conversation_id}")
-async def unarchive_conversation(conversation_id: int, db: Session = Depends(get_db_dependency)):
+async def unarchive_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
     Unarchive a conversation
     """
@@ -374,7 +382,7 @@ async def unarchive_conversation(conversation_id: int, db: Session = Depends(get
 
 
 @router.delete("/conversation/{conversation_id}")
-async def delete_conversation(conversation_id: int, db: Session = Depends(get_db_dependency)):
+async def delete_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
     Delete a conversation permanently
     """
@@ -387,7 +395,7 @@ async def delete_conversation(conversation_id: int, db: Session = Depends(get_db
 
 
 @router.get("/export/{conversation_id}")
-async def export_conversation(conversation_id: int, db: Session = Depends(get_db_dependency)):
+async def export_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
     Export conversation as markdown and trigger browser download
     """
@@ -447,8 +455,10 @@ async def get_stats(db: Session = Depends(get_db_dependency)):
 
 
 @router.post("/authorize-logs/{conversation_id}")
+@limiter.limit("5/minute")
 async def authorize_logs(
-    conversation_id: int,
+    request: Request,
+    conversation_id: int = Path(..., ge=1),
     db: Session = Depends(get_db_dependency)
 ):
     """
@@ -527,7 +537,7 @@ async def authorize_logs(
 
 @router.post("/cancel-logs/{conversation_id}")
 async def cancel_logs(
-    conversation_id: int,
+    conversation_id: int = Path(..., ge=1),
     db: Session = Depends(get_db_dependency)
 ):
     """
