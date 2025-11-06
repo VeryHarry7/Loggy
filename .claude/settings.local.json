@@ -18,7 +18,13 @@
       "Bash(git --version:*)",
       "Bash(git config:*)",
       "Bash(docker:*)",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(env)",
+      "Bash(apt-get update:*)",
+      "Bash(apt-get install:*)",
+      "Bash(docker-compose up:*)",
+      "Bash(python:*)",
+      "Bash(loggy:latest)"
     ],
     "deny": [],
     "ask": []

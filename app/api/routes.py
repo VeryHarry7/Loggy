@@ -117,7 +117,9 @@ def create_conversation(
         
         # Load relevant logs
         log_service = LogService()
-        logs, source_files = log_service.load_logs_for_message(request.initial_message)
+        # Extract time range from user message (default 1 day if not specified)
+        days_back = LogService.extract_time_range(request.initial_message)
+        logs, source_files = log_service.load_logs_for_message(request.initial_message, days_back=days_back)
 
         # Get Claude response
         claude_service = ClaudeService()
@@ -134,6 +136,8 @@ def create_conversation(
             "assistant",
             response_text,
             tokens_used=usage_data["total_tokens"],
+            input_tokens=usage_data["input_tokens"],
+            output_tokens=usage_data["output_tokens"],
             cost=usage_data["total_cost"],
             log_files_included=log_files
         )
@@ -231,7 +235,9 @@ def send_message(
         
         # Load relevant logs
         log_service = LogService()
-        logs, source_files = log_service.load_logs_for_message(request.content)
+        # Extract time range from user message (default 1 day if not specified)
+        days_back = LogService.extract_time_range(request.content)
+        logs, source_files = log_service.load_logs_for_message(request.content, days_back=days_back)
 
         # Build context with summary if needed
         summary = None
@@ -264,6 +270,8 @@ def send_message(
             "assistant",
             response_text,
             tokens_used=usage_data["total_tokens"],
+            input_tokens=usage_data["input_tokens"],
+            output_tokens=usage_data["output_tokens"],
             cost=usage_data["total_cost"],
             log_files_included=log_files
         )

@@ -1,21 +1,35 @@
 {#
-  Stats Dashboard Component - Usage statistics display
+  Stats Dashboard Component - Usage statistics display with token analytics
 
   Parameters:
     - stats: Dict with statistics data including:
       - total_conversations: Total number of conversations
       - total_messages: Total number of messages
       - total_tokens_used: Total tokens consumed
+      - total_input_tokens: Total input tokens
+      - total_output_tokens: Total output tokens
       - total_cost: Total cost in USD
       - database_size_bytes: Database size in bytes
       - oldest_conversation_date: Date of oldest conversation (optional)
+      - top_conversations: List of top conversations by cost
 #}
 
 {% macro render(stats) %}
 {# Convert database size from bytes to MB #}
 {% set database_size_mb = stats['database_size_bytes'] / (1024 * 1024) %}
 
-<div class="space-y-4">
+{# Calculate token percentages #}
+{% set total_tokens = stats.get('total_input_tokens', 0) + stats.get('total_output_tokens', 0) %}
+{% if total_tokens > 0 %}
+    {% set input_pct = (stats.get('total_input_tokens', 0) / total_tokens * 100) | round(1) %}
+    {% set output_pct = (stats.get('total_output_tokens', 0) / total_tokens * 100) | round(1) %}
+{% else %}
+    {% set input_pct = 0 %}
+    {% set output_pct = 0 %}
+{% endif %}
+
+<div class="space-y-6">
+    <!-- Basic Stats Grid -->
     <div class="grid grid-cols-2 gap-4">
         <div class="bg-gray-700 p-4 rounded">
             <div class="text-gray-400 text-sm">Total Conversations</div>
@@ -35,10 +49,55 @@
         </div>
     </div>
 
+    <!-- Token Analytics -->
+    <div class="bg-gray-700 p-4 rounded">
+        <div class="text-lg font-semibold mb-4">Token Breakdown</div>
+
+        <!-- Token breakdown stats -->
+        <div class="grid grid-cols-2 gap-4 mb-4">
+            <div>
+                <div class="text-gray-400 text-sm">Input Tokens</div>
+                <div class="text-xl font-bold text-blue-400">{{ "{:,}".format(stats.get('total_input_tokens', 0)) }}</div>
+                <div class="text-xs text-gray-500">{{ input_pct }}% of total</div>
+            </div>
+            <div>
+                <div class="text-gray-400 text-sm">Output Tokens</div>
+                <div class="text-xl font-bold text-green-400">{{ "{:,}".format(stats.get('total_output_tokens', 0)) }}</div>
+                <div class="text-xs text-gray-500">{{ output_pct }}% of total</div>
+            </div>
+        </div>
+
+        <!-- Visual bar -->
+        <div class="w-full bg-gray-800 rounded-full h-4 overflow-hidden">
+            <div class="h-full bg-blue-500 float-left" style="width: {{ input_pct }}%"></div>
+            <div class="h-full bg-green-500 float-left" style="width: {{ output_pct }}%"></div>
+        </div>
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+            <span><span class="inline-block w-3 h-3 bg-blue-500 rounded mr-1"></span>Input</span>
+            <span><span class="inline-block w-3 h-3 bg-green-500 rounded mr-1"></span>Output</span>
+        </div>
+    </div>
+
+    <!-- Top Conversations by Cost -->
+    {% if stats.get('top_conversations') and stats['top_conversations'] | length > 0 %}
+    {% from 'components/top_conversations.html' import render as render_top_conversations %}
+    {{ render_top_conversations(stats['top_conversations']) }}
+    {% endif %}
+
+    <!-- Database Info -->
     <div class="bg-gray-700 p-4 rounded">
         <div class="text-gray-400 text-sm mb-2">Database Info</div>
         <div class="text-sm">Size: {{ "%.2f" | format(database_size_mb) }} MB</div>
         <div class="text-sm">Oldest: {{ stats.get('oldest_conversation_date', 'N/A') }}</div>
+        {% if stats.get('days_retained') %}
+        <div class="text-sm">Retention: {{ stats['days_retained'] }} days</div>
+        {% endif %}
     </div>
+
+    <!-- Log Metadata -->
+    {% if stats.get('log_metadata') %}
+    {% from 'components/log_metadata.html' import render_log_metadata %}
+    {{ render_log_metadata(stats['log_metadata']) }}
+    {% endif %}
 </div>
 {% endmacro %}

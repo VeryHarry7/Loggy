@@ -70,7 +70,63 @@ class LogService:
             relevant_services = {'syslog'}
         
         return list(relevant_services)
-    
+
+    @staticmethod
+    def extract_time_range(user_message: str) -> int:
+        """
+        Extract the time range (days back) from the user's message.
+        Returns number of days to look back (default 1 = last 24 hours).
+
+        Recognizes patterns like:
+        - "last week" / "past week" → 7 days
+        - "last 3 days" / "past 3 days" → 3 days
+        - "last 24 hours" / "past 24 hours" → 1 day
+        - "last month" / "past month" → 30 days
+        - "today" → 1 day
+        - "yesterday" → 2 days
+        - No match → 1 day (default)
+
+        Args:
+            user_message: The user's query text
+
+        Returns:
+            Number of days to look back (minimum 1, maximum 30)
+        """
+        message_lower = user_message.lower()
+
+        # Pattern 1: "last/past X days/hours"
+        # Examples: "last 3 days", "past 7 days", "last 48 hours"
+        import re
+
+        # Match "last/past N days"
+        days_match = re.search(r'\b(?:last|past)\s+(\d+)\s+days?\b', message_lower)
+        if days_match:
+            days = int(days_match.group(1))
+            return min(max(days, 1), 30)  # Clamp to 1-30 days
+
+        # Match "last/past N hours"
+        hours_match = re.search(r'\b(?:last|past)\s+(\d+)\s+hours?\b', message_lower)
+        if hours_match:
+            hours = int(hours_match.group(1))
+            days = max(1, (hours + 23) // 24)  # Round up to nearest day, minimum 1
+            return min(days, 30)
+
+        # Pattern 2: Named time periods
+        if re.search(r'\b(?:last|past)\s+week\b', message_lower):
+            return 7
+
+        if re.search(r'\b(?:last|past)\s+month\b', message_lower):
+            return 30
+
+        if re.search(r'\byesterday\b', message_lower):
+            return 2  # Today + yesterday
+
+        if re.search(r'\btoday\b', message_lower):
+            return 1
+
+        # Default: last 24 hours (1 day)
+        return 1
+
     @staticmethod
     def get_log_file_path(service: str, date: Optional[str] = None) -> Optional[str]:
         """
@@ -322,6 +378,105 @@ class LogService:
         return summary
     
     @staticmethod
+    def get_available_log_dates(service: str) -> List[str]:
+        """
+        Get all dates that have logs for this service.
+
+        Args:
+            service: Service name (e.g., 'jellyfin', 'sabnzbd')
+
+        Returns:
+            List of dates in YYYYMMDD format, sorted newest first
+            Example: ['20251105', '20251104', '20251103']
+        """
+        # Sanitize service name
+        safe_service = re.sub(r'[^a-zA-Z0-9_-]', '', service)
+        if not safe_service:
+            return []
+
+        # Get logs directory
+        logs_dir = settings.logs_aggregated_path
+        if not os.path.exists(logs_dir):
+            return []
+
+        # Find all log files for this service
+        pattern = f"{safe_service}-*.log"
+        dates = []
+
+        try:
+            for filename in os.listdir(logs_dir):
+                if filename.startswith(f"{safe_service}-") and filename.endswith('.log'):
+                    # Extract date from filename: service-YYYYMMDD.log
+                    parts = filename.replace('.log', '').split('-')
+                    if len(parts) >= 2:
+                        date_str = parts[-1]  # Get last part (date)
+                        # Validate it's a date (8 digits)
+                        if len(date_str) == 8 and date_str.isdigit():
+                            dates.append(date_str)
+        except Exception as e:
+            return []
+
+        # Sort newest first
+        return sorted(dates, reverse=True)
+
+    @staticmethod
+    def get_log_metadata(service: str = None) -> Dict[str, Dict]:
+        """
+        Get metadata about available logs.
+
+        Args:
+            service: Optional service name. If None, returns metadata for all services.
+
+        Returns:
+            Dict of {service_name: {
+                'files': int,
+                'date_range': (earliest, latest),
+                'total_size_kb': float,
+                'dates': List[str]
+            }}
+        """
+        logs_dir = settings.logs_aggregated_path
+        if not os.path.exists(logs_dir):
+            return {}
+
+        metadata = {}
+
+        # Determine which services to check
+        if service:
+            services_to_check = [service]
+        else:
+            # Get all unique service names from log files
+            services_to_check = set()
+            for filename in os.listdir(logs_dir):
+                if filename.endswith('.log'):
+                    # Extract service name: service-YYYYMMDD.log
+                    parts = filename.replace('.log', '').split('-')
+                    if len(parts) >= 2:
+                        service_name = '-'.join(parts[:-1])  # Everything except last part (date)
+                        services_to_check.add(service_name)
+
+        # Gather metadata for each service
+        for svc in services_to_check:
+            dates = LogService.get_available_log_dates(svc)
+            if not dates:
+                continue
+
+            total_size = 0
+            for date in dates:
+                log_path = LogService.get_log_file_path(svc, date)
+                if log_path and os.path.exists(log_path):
+                    total_size += os.path.getsize(log_path)
+
+            metadata[svc] = {
+                'files': len(dates),
+                'date_range': (dates[-1], dates[0]) if dates else (None, None),  # (earliest, latest)
+                'total_size_kb': total_size / 1024,
+                'dates': dates
+            }
+
+        return metadata
+
+    @staticmethod
     def estimate_log_cost(user_message: str) -> Dict:
         """
         Estimate the cost of loading logs for a message WITHOUT actually loading them.
@@ -381,46 +536,69 @@ class LogService:
         }
 
     @staticmethod
-    def load_logs_for_message(user_message: str, max_size_kb: int = 500) -> Tuple[Dict[str, str], List[str]]:
+    def load_logs_for_message(
+        user_message: str,
+        max_size_kb: int = 500,
+        days_back: int = 1
+    ) -> Tuple[Dict[str, str], List[str]]:
         """
         Load relevant logs based on user message.
         Returns dict of {filename: preprocessed_log_content}.
-        
-        NEW: Returns preprocessed/summarized logs instead of raw logs.
-        This reduces token usage by ~85% while preserving context.
+
+        NEW: Supports multi-day log loading instead of just today/yesterday.
+        Returns preprocessed/summarized logs to reduce token usage by ~85%.
+
+        Args:
+            user_message: User's query
+            max_size_kb: Maximum total log size to load (default 500KB)
+            days_back: Number of days to look back (default 1 = last 24 hours)
+
+        Returns:
+            (preprocessed_logs_dict, source_filenames_list)
         """
         relevant_services = LogService.identify_relevant_services(user_message)
-        
+
         # If no services identified (stats question), return empty
         if not relevant_services:
             return {}, []
-        
+
         raw_logs = {}
         source_filenames = []
         total_size_kb = 0
-        
-        # Try today's logs first, then yesterday's
-        today = datetime.utcnow().strftime('%Y%m%d')
-        yesterday = (datetime.utcnow() - timedelta(days=1)).strftime('%Y%m%d')
-        
+
+        # Load logs from multiple days for each service
         for service in relevant_services:
-            # Try today first
-            log_path = LogService.get_log_file_path(service, today)
-            
-            # Fall back to yesterday
-            if not log_path:
-                log_path = LogService.get_log_file_path(service, yesterday)
-            
-            if log_path:
+            # Get all available dates for this service
+            available_dates = LogService.get_available_log_dates(service)
+
+            if not available_dates:
+                continue
+
+            # Take the most recent N days
+            dates_to_load = available_dates[:days_back]
+
+            # Load logs from each date until we hit size limit
+            for date in dates_to_load:
+                if total_size_kb >= max_size_kb:
+                    break  # Size limit reached
+
+                log_path = LogService.get_log_file_path(service, date)
+                if not log_path:
+                    continue
+
                 file_size_kb = os.path.getsize(log_path) / 1024  # KB
-                
+
+                # Skip empty files
+                if file_size_kb == 0:
+                    continue
+
                 # Read and filter FIRST, then check size
                 content = LogService.read_log_file(log_path)
-                
+
                 # If file is large (>100KB), filter to errors/warnings only
                 if file_size_kb > 100:
                     content = LogService.filter_errors_warnings(content)
-                
+
                 # Now check if filtered content fits
                 content_size_kb = len(content) / 1024
                 if total_size_kb + content_size_kb < max_size_kb:
@@ -429,20 +607,49 @@ class LogService:
                     raw_logs[log_filename] = content
                     source_filenames.append(log_filename)  # Track source files
                     total_size_kb += content_size_kb
-        
+
         # NEW: Preprocess the raw logs into intelligent summary
         if raw_logs:
             preprocessed = LogService.preprocess_logs(raw_logs)
 
             # Return as single summary entry with clear labeling
             # Include source files in the summary header
+            date_range_info = ""
+            if source_filenames:
+                # Extract dates from filenames and show range
+                dates_in_logs = set()
+                for fn in source_filenames:
+                    # Extract date: service-YYYYMMDD.log
+                    parts = fn.replace('.log', '').split('-')
+                    if len(parts) >= 2 and len(parts[-1]) == 8:
+                        dates_in_logs.add(parts[-1])
+
+                if dates_in_logs:
+                    sorted_dates = sorted(dates_in_logs)
+                    earliest = sorted_dates[0]
+                    latest = sorted_dates[-1]
+
+                    # Format dates nicely: YYYYMMDD -> MMM DD
+                    try:
+                        earliest_fmt = datetime.strptime(earliest, '%Y%m%d').strftime('%b %d')
+                        latest_fmt = datetime.strptime(latest, '%Y%m%d').strftime('%b %d')
+                        if earliest == latest:
+                            date_range_info = f"Date: {latest_fmt}"
+                        else:
+                            date_range_info = f"Date Range: {earliest_fmt} - {latest_fmt}"
+                    except:
+                        pass
+
             sources_text = f"Source files: {', '.join(source_filenames)}" if source_filenames else ""
-            final_summary = f"{sources_text}\n\n{preprocessed}" if sources_text else preprocessed
+            header_parts = [p for p in [date_range_info, sources_text] if p]
+            header = '\n'.join(header_parts)
+
+            final_summary = f"{header}\n\n{preprocessed}" if header else preprocessed
 
             return {
                 'ANALYZED_LOGS.txt': final_summary
             }, source_filenames
-        
+
         return {}, []
     
     @staticmethod

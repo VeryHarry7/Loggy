@@ -839,6 +839,9 @@ Phase 2 solved state management. Next we'll tackle:
 | 1.1 | Error Handling | ✅ Complete | High - No more crashes |
 | 1.2 | Structured Logging | ✅ Complete | High - Easy debugging |
 | 2.1 | State Management | ✅ Complete | **CRITICAL** - Fixed root cause |
+| 3.1 | Template Components | ✅ Complete | High - 80% code reduction |
+| 3.2 | Complex Components | ✅ Complete | High - Reusable UI library |
+| 4.1 | Token Usage Analytics | ✅ Complete | Medium - Better cost tracking |
 
 ### In Progress 🚧
 
@@ -851,8 +854,8 @@ Phase 2 solved state management. Next we'll tackle:
 | Phase | Component | Priority | Effort |
 |-------|-----------|----------|--------|
 | 2.2 | Navigation Patterns | Medium | 2-3 days |
-| 3.1 | Template Components | High | 5-7 days |
-| 3.2 | Route Refactoring | High | 3-4 days |
+| 4.2 | Token Analytics UI | Medium | 1-2 days |
+| 5.1 | Performance Optimization | High | 3-5 days |
 
 ---
 
@@ -882,6 +885,19 @@ Phase 2 solved state management. Next we'll tackle:
 - ✅ 150+ lines of code removed
 - ✅ Centralized, maintainable patterns
 - ✅ Easy to understand and modify
+
+### Template Components ✅
+- ✅ 80% reduction in inline HTML (230 → 45 lines)
+- ✅ 16 reusable SVG icons centralized
+- ✅ 6 component helpers created
+- ✅ Consistent UI across entire app
+
+### Token Analytics ✅
+- ✅ Input/output tokens tracked separately
+- ✅ Backward compatible schema migration
+- ✅ Zero data loss during upgrade
+- ✅ All new messages save detailed token breakdown
+- ✅ Foundation for cost analysis features
 
 ---
 
@@ -927,6 +943,273 @@ Phase 2 solved state management. Next we'll tackle:
 
 ---
 
-**Last Updated:** November 5, 2025 - 18:15 UTC
-**Status:** Phase 1.1, 1.2, 2.1, and 3.1+3.2 Complete ✅
-**Next:** Phase 1.3 (Input Validation) or Phase 4 (Performance Optimization)
+## Phase 4: Database & Analytics Enhancements
+
+### ✅ Completed: 4.1 Token Usage Analytics
+
+**Status:** Phase 4.1 Complete ✅
+**Date:** November 5, 2025
+
+**Goal:** Add detailed token tracking to enable better cost analysis and usage patterns.
+
+#### What Was Built
+
+**Database Schema Updates:**
+- Added `input_tokens` column to `messages` table (stores tokens from user/system messages)
+- Added `output_tokens` column to `messages` table (stores tokens from Claude responses)
+- Kept `tokens_used` for backward compatibility (stores total tokens)
+- Added check constraints to ensure token values are non-negative
+
+**Migration Script:**
+- Created `/workspace/app/migrations/add_token_columns.py`
+- Safely adds new columns to existing database
+- Migrates existing data:
+  - User messages: copies `tokens_used` → `input_tokens`
+  - Assistant messages: copies `tokens_used` → `output_tokens`
+- Idempotent (safe to run multiple times)
+
+**Service Layer Updates:**
+- Updated `ConversationService.add_message()` to accept `input_tokens` and `output_tokens` parameters
+- Modified all route handlers to pass token breakdown when saving messages:
+  - `/workspace/app/api/html_routes.py` (3 locations updated)
+  - `/workspace/app/api/routes.py` (2 locations updated)
+
+**Claude Service Integration:**
+- `ClaudeService.chat()` already returned token breakdown in `usage_data` dict:
+  ```python
+  {
+      "input_tokens": 1234,
+      "output_tokens": 567,
+      "total_tokens": 1801,
+      "input_cost": 0.00370,
+      "output_cost": 0.00851,
+      "total_cost": 0.01221
+  }
+  ```
+- Routes now save this detailed breakdown to database
+
+#### Files Changed
+
+**Schema:**
+- `app/models/schema.py:61-62` - Added new columns to Message model
+- `app/models/schema.py:73-74` - Added check constraints
+
+**Migration:**
+- `app/migrations/add_token_columns.py` - New migration script
+
+**Services:**
+- `app/services/conversation.py:120-121` - Added parameters to `add_message()`
+- `app/services/conversation.py:134-135` - Save input/output tokens to database
+
+**Routes:**
+- `app/api/html_routes.py:196-197, 503-504, 585-586` - Pass token breakdown
+- `app/api/routes.py:136-137, 269-270` - Pass token breakdown
+
+#### Benefits
+
+**Cost Analysis:**
+- ✅ Track input vs output tokens separately
+- ✅ Calculate costs per message type
+- ✅ Identify expensive conversations
+- ✅ Analyze cache effectiveness (output tokens include cache hits)
+
+**Usage Insights:**
+- ✅ See which conversations use most input tokens (large log files)
+- ✅ See which conversations generate long responses (high output tokens)
+- ✅ Monitor token usage trends over time
+- ✅ Optimize prompts based on token consumption
+
+**Data Integrity:**
+- ✅ Backward compatible with existing code
+- ✅ Migration preserves existing data
+- ✅ No data loss during upgrade
+- ✅ Database constraints prevent invalid data
+
+#### Migration Process
+
+**How to Apply:**
+```bash
+# Inside Loggy container
+docker exec loggy python /app/app/migrations/add_token_columns.py
+
+# Or during container rebuild
+# Migration runs automatically during container startup
+```
+
+**Migration Output:**
+```
+Running migration on database: /app/data/conversations.db
+  Adding input_tokens column...
+  Adding output_tokens column...
+  Migrating existing token data...
+✓ Migration completed successfully
+```
+
+#### Database Schema
+
+**Before:**
+```sql
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER,
+    role VARCHAR(20),
+    content TEXT,
+    timestamp VARCHAR,
+    tokens_used INTEGER,  -- Total only
+    cost FLOAT
+);
+```
+
+**After:**
+```sql
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER,
+    role VARCHAR(20),
+    content TEXT,
+    timestamp VARCHAR,
+    tokens_used INTEGER,    -- Total (backward compat)
+    input_tokens INTEGER,   -- NEW: Input tokens
+    output_tokens INTEGER,  -- NEW: Output/cache tokens
+    cost FLOAT,
+    CHECK (input_tokens >= 0),
+    CHECK (output_tokens >= 0)
+);
+```
+
+#### Example Data
+
+**Before Migration:**
+```sql
+id | role      | tokens_used | input_tokens | output_tokens
+4  | user      | 0           | NULL         | NULL
+5  | assistant | 574         | NULL         | NULL
+```
+
+**After Migration:**
+```sql
+id | role      | tokens_used | input_tokens | output_tokens
+4  | user      | 0           | 0            | 0
+5  | assistant | 574         | 0            | 574
+```
+
+**New Messages:**
+```sql
+id | role      | tokens_used | input_tokens | output_tokens
+10 | user      | 0           | 0            | 0
+11 | assistant | 1801        | 1234         | 567
+```
+
+#### Testing Verification
+
+**Database Check:**
+```bash
+# Verify columns exist
+docker exec loggy sqlite3 /app/data/conversations.db \
+  "PRAGMA table_info(messages)" | grep -E "input_tokens|output_tokens"
+
+# Check data migration
+docker exec loggy sqlite3 /app/data/conversations.db \
+  "SELECT id, role, tokens_used, input_tokens, output_tokens FROM messages LIMIT 5"
+```
+
+**Application Check:**
+- ✅ Container builds successfully
+- ✅ Application starts without errors
+- ✅ New messages save all token fields
+- ✅ Existing data preserved and accessible
+
+---
+
+## Phase 1.3: User Context Field ✅
+
+**Completed:** November 6, 2025
+**Goal:** Add user context field to personalize Claude's responses
+
+**Implementation:**
+- ✅ Added "Context" tab to Settings UI
+- ✅ Large textarea for describing server environment
+- ✅ Character counter with live updates
+- ✅ Persists to `settings` table in database
+- ✅ Load/save functionality via `/html/settings/context` routes
+- ✅ Success message feedback on save
+- ✅ Tab persistence using URL hash
+
+**User Benefits:**
+- Claude receives personalized context about server setup
+- Better, more tailored responses for specific environments
+- One-time setup, applies to all conversations
+- Examples provided for guidance
+
+**Files Modified:**
+- `templates/settings.html` - Context tab UI
+- `app/api/html_routes.py` - GET/POST routes for context
+- `app/services/settings.py` - Already had context methods
+
+---
+
+## Phase 1.4: App Settings Tab ✅
+
+**Completed:** November 6, 2025
+**Goal:** User-configurable application settings
+
+**Implementation:**
+- ✅ Added "App Settings" tab to Settings UI
+- ✅ Three configuration sections:
+  - Log Processing (preprocessing, size limits, retention)
+  - AI Behavior (inference toggle, token limits)
+  - Conversation Management (message limits)
+- ✅ Settings persist to database
+- ✅ Load saved values on page load via `/html/settings/app` GET
+- ✅ Form validation (min/max constraints)
+- ✅ Success message feedback
+- ✅ Tab persistence using URL hash
+
+**Settings Available:**
+- Enable Log Preprocessing (toggle, default: ON)
+- Max Log Size per Request (100-5000 KB, default: 500)
+- Default Log Retention (1-30 days, default: 1)
+- Enable Inference System (disabled, coming Phase 3)
+- Max Tokens per Request (1K-200K, default: 100K)
+- Context Message Limit (10-100, default: 30)
+
+**User Benefits:**
+- Control over performance vs. cost trade-offs
+- Customize behavior without code changes
+- Transparency into configuration options
+- Prepared for future inference feature
+
+**Files Modified:**
+- `templates/settings.html` - App Settings tab UI
+- `app/api/html_routes.py` - GET/POST routes for app settings
+- `app/services/settings.py` - Already had settings CRUD
+
+---
+
+## Additional Improvements (November 6, 2025)
+
+### Services Tab Enhancements ✅
+- ✅ Edit button now functional (inline edit form)
+- ✅ Delete button added with confirmation
+- ✅ Test button verified working
+- ✅ No pre-populated services (empty by default)
+- ✅ `/html/settings/service/update/{name}` route
+- ✅ `/html/settings/service/delete/{name}` route
+
+### UI/UX Polish ✅
+- ✅ Replaced all emoji icons with consistent SVG icons
+- ✅ Tab persistence via URL hash (#services, #context, #app, #ai)
+- ✅ Fixed tab flashing on page refresh
+- ✅ Settings values persist across refreshes
+- ✅ AI Provider tab shows informative "Coming in Phase 6" content
+
+### Documentation ✅
+- ✅ Updated `REBUILD_WORKFLOW.md` with troubleshooting
+- ✅ Added auto-detect containers security note to `KNOWN_ISSUES.md`
+- ✅ Documented Claude log confusion issue
+
+---
+
+**Last Updated:** November 6, 2025 - 23:30 UTC
+**Status:** Phase 1.1, 1.2, 1.3, 1.4, 2.1, 3.1+3.2, and 4.1 Complete ✅
+**Next:** Phase 5 (Docker & Deployment) or Phase 3 (Inference System)

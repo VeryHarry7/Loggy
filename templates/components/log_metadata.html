@@ -1,0 +1,71 @@
+{# Log Metadata Component - Shows available logs and their date ranges #}
+{% macro render_log_metadata(metadata) %}
+<div class="bg-gray-800 rounded-lg p-6 space-y-4">
+    <h3 class="text-lg font-semibold text-white mb-4">📁 Available Logs</h3>
+
+    {% if not metadata %}
+    <div class="text-gray-400 text-center py-8">
+        <p>No logs available</p>
+        <p class="text-sm mt-2">Check that log aggregation is running</p>
+    </div>
+    {% else %}
+    <div class="space-y-3">
+        {% for service, info in metadata.items()|sort %}
+        {% if info.files > 0 %}
+        <div class="bg-gray-700 rounded-lg p-4">
+            <div class="flex items-start justify-between">
+                <div class="flex-1">
+                    <div class="flex items-center space-x-2">
+                        <span class="text-white font-medium">{{ service }}</span>
+                        <span class="text-xs bg-blue-600 text-white px-2 py-1 rounded">
+                            {{ info.files }} file{% if info.files != 1 %}s{% endif %}
+                        </span>
+                    </div>
+
+                    <div class="mt-2 text-sm text-gray-300 space-y-1">
+                        {% if info.date_range and info.date_range[0] %}
+                        <div class="flex items-center space-x-2">
+                            <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                            </svg>
+                            <span>
+                                {% set earliest = info.date_range[0] %}
+                                {% set latest = info.date_range[1] %}
+                                {% if earliest == latest %}
+                                {{ earliest[4:6] }}/{{ earliest[6:8] }}/{{ earliest[0:4] }}
+                                {% else %}
+                                {{ earliest[4:6] }}/{{ earliest[6:8] }} → {{ latest[4:6] }}/{{ latest[6:8] }}/{{ latest[0:4] }}
+                                {% endif %}
+                                ({{ info.files }} day{% if info.files != 1 %}s{% endif %})
+                            </span>
+                        </div>
+                        {% endif %}
+
+                        <div class="flex items-center space-x-2">
+                            <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                            </svg>
+                            <span>
+                                {% if info.total_size_kb < 1024 %}
+                                {{ "%.2f"|format(info.total_size_kb) }} KB
+                                {% else %}
+                                {{ "%.2f"|format(info.total_size_kb / 1024) }} MB
+                                {% endif %}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+    </div>
+
+    <div class="mt-4 pt-4 border-t border-gray-600">
+        <p class="text-xs text-gray-400">
+            💡 Loggy now loads the last 3 days of logs by default for better context
+        </p>
+    </div>
+    {% endif %}
+</div>
+{% endmacro %}

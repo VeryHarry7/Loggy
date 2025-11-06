@@ -1,0 +1,74 @@
+{#
+  Conversation Analytics Component - Display token usage for a specific conversation
+
+  Parameters:
+    - conversation: Conversation object
+    - messages: List of messages in the conversation
+#}
+
+{% macro render(conversation, messages) %}
+{# Calculate token breakdown from messages #}
+{% set input_tokens = namespace(total=0) %}
+{% set output_tokens = namespace(total=0) %}
+
+{% for msg in messages %}
+    {% set input_tokens.total = input_tokens.total + (msg.input_tokens or 0) %}
+    {% set output_tokens.total = output_tokens.total + (msg.output_tokens or 0) %}
+{% endfor %}
+
+{% set total_tokens = input_tokens.total + output_tokens.total %}
+
+{# Calculate percentages #}
+{% if total_tokens > 0 %}
+    {% set input_pct = (input_tokens.total / total_tokens * 100) | round(1) %}
+    {% set output_pct = (output_tokens.total / total_tokens * 100) | round(1) %}
+{% else %}
+    {% set input_pct = 0 %}
+    {% set output_pct = 0 %}
+{% endif %}
+
+<div class="bg-gray-800 border border-gray-700 rounded-lg p-4 mb-4">
+    <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+            {% from 'components/icons.html' import stats_icon %}
+            {{ stats_icon('5', 'gray-400') }}
+            <h3 class="text-sm font-semibold text-gray-300">Conversation Analytics</h3>
+        </div>
+        <div class="text-sm text-gray-400">
+            {{ messages | length }} message{% if messages | length != 1 %}s{% endif %}
+        </div>
+    </div>
+
+    <!-- Token stats grid -->
+    <div class="grid grid-cols-3 gap-3 mb-3">
+        <div>
+            <div class="text-xs text-gray-500">Total Tokens</div>
+            <div class="text-lg font-bold text-white">{{ "{:,}".format(conversation.total_tokens) }}</div>
+        </div>
+        <div>
+            <div class="text-xs text-gray-500">Input</div>
+            <div class="text-lg font-bold text-blue-400">{{ "{:,}".format(input_tokens.total) }}</div>
+        </div>
+        <div>
+            <div class="text-xs text-gray-500">Output</div>
+            <div class="text-lg font-bold text-green-400">{{ "{:,}".format(output_tokens.total) }}</div>
+        </div>
+    </div>
+
+    <!-- Visual breakdown bar -->
+    {% if total_tokens > 0 %}
+    <div class="mb-2">
+        <div class="w-full bg-gray-900 rounded-full h-2 overflow-hidden">
+            <div class="h-full bg-blue-500 float-left" style="width: {{ input_pct }}%"></div>
+            <div class="h-full bg-green-500 float-left" style="width: {{ output_pct }}%"></div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Cost display -->
+    <div class="flex justify-between items-center text-sm pt-2 border-t border-gray-700">
+        <span class="text-gray-500">Total Cost</span>
+        <span class="font-semibold text-white">${{ "%.4f" | format(conversation.total_cost) }}</span>
+    </div>
+</div>
+{% endmacro %}

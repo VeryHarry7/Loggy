@@ -1,0 +1,61 @@
+{#
+  Top Conversations Component - Display most expensive conversations
+
+  Parameters:
+    - conversations: List of conversation dicts with:
+      - id: Conversation ID
+      - title: Conversation title
+      - total_tokens: Total token count
+      - input_tokens: Input token count
+      - output_tokens: Output token count
+      - total_cost: Total cost in USD
+      - message_count: Number of messages
+#}
+
+{% macro render(conversations) %}
+<div class="bg-gray-700 p-4 rounded">
+    <div class="text-lg font-semibold mb-4">Top Conversations by Cost</div>
+
+    {% if conversations and conversations | length > 0 %}
+    <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+            <thead class="text-gray-400 border-b border-gray-600">
+                <tr>
+                    <th class="text-left py-2 px-2">Title</th>
+                    <th class="text-right py-2 px-2">Msgs</th>
+                    <th class="text-right py-2 px-2">Input</th>
+                    <th class="text-right py-2 px-2">Output</th>
+                    <th class="text-right py-2 px-2">Cost</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for conv in conversations %}
+                <tr class="border-b border-gray-600 hover:bg-gray-600 cursor-pointer"
+                    onclick="window.location.href='/?conversation_id={{ conv.id }}'">
+                    <td class="py-2 px-2 truncate max-w-xs" title="{{ conv.title }}">
+                        {{ conv.title }}
+                    </td>
+                    <td class="text-right py-2 px-2 text-gray-400">
+                        {{ conv.message_count }}
+                    </td>
+                    <td class="text-right py-2 px-2 text-blue-400">
+                        {{ "{:,}".format(conv.input_tokens) }}
+                    </td>
+                    <td class="text-right py-2 px-2 text-green-400">
+                        {{ "{:,}".format(conv.output_tokens) }}
+                    </td>
+                    <td class="text-right py-2 px-2 font-semibold">
+                        ${{ "%.3f" | format(conv.total_cost) }}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="text-gray-400 text-center py-4">
+        No conversations with costs yet
+    </div>
+    {% endif %}
+</div>
+{% endmacro %}

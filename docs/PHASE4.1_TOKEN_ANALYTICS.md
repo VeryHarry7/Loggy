@@ -1,0 +1,357 @@
+# Phase 4.1: Token Usage Analytics Implementation
+
+**Date:** November 5, 2025
+**Status:** ✅ Complete
+**Impact:** Medium - Enables detailed cost analysis and usage insights
+
+---
+
+## Overview
+
+Added detailed token tracking to Loggy by separating input and output tokens, enabling better cost analysis and usage pattern insights.
+
+## Database Changes
+
+### Schema Updates
+
+**File:** `app/models/schema.py`
+
+Added two new columns to the `Message` model:
+
+```python
+class Message(Base):
+    # ... existing columns ...
+    tokens_used = Column(Integer, default=0, nullable=False)  # Total (backward compat)
+    input_tokens = Column(Integer, default=0, nullable=False)  # NEW
+    output_tokens = Column(Integer, default=0, nullable=False)  # NEW
+    # ... rest of model ...
+```
+
+**Check Constraints Added:**
+```python
+CheckConstraint('input_tokens >= 0', name='check_input_tokens')
+CheckConstraint('output_tokens >= 0', name='check_output_tokens')
+```
+
+### Migration Script
+
+**File:** `app/migrations/add_token_columns.py`
+
+**Features:**
+- ✅ Safely adds columns if they don't exist
+- ✅ Idempotent (safe to run multiple times)
+- ✅ Migrates existing data automatically
+- ✅ Provides clear status output
+
+**Migration Logic:**
+```python
+# User messages: input tokens = tokens_used
+UPDATE messages SET input_tokens = tokens_used
+WHERE role = 'user' AND input_tokens = 0
+
+# Assistant messages: output tokens = tokens_used
+UPDATE messages SET output_tokens = tokens_used
+WHERE role = 'assistant' AND output_tokens = 0
+```
+
+---
+
+## Service Layer Changes
+
+### ConversationService.add_message()
+
+**File:** `app/services/conversation.py:114-138`
+
+**Before:**
+```python
+def add_message(
+    db: Session,
+    conversation_id: int,
+    role: str,
+    content: str,
+    tokens_used: int = 0,
+    cost: float = 0.0,
+    log_files_included: Optional[List[str]] = None
+) -> Message:
+```
+
+**After:**
+```python
+def add_message(
+    db: Session,
+    conversation_id: int,
+    role: str,
+    content: str,
+    tokens_used: int = 0,
+    input_tokens: int = 0,      # NEW
+    output_tokens: int = 0,     # NEW
+    cost: float = 0.0,
+    log_files_included: Optional[List[str]] = None
+) -> Message:
+```
+
+**Database Insert:**
+```python
+message = Message(
+    conversation_id=conversation_id,
+    role=role,
+    content=content,
+    timestamp=datetime.utcnow().isoformat(),
+    tokens_used=tokens_used,
+    input_tokens=input_tokens,      # NEW
+    output_tokens=output_tokens,    # NEW
+    cost=cost,
+    log_files_included=json.dumps(log_files_included) if log_files_included else None
+)
+```
+
+---
+
+## Route Handler Changes
+
+### HTML Routes (HTMX Handlers)
+
+**File:** `app/api/html_routes.py`
+
+#### Location 1: `/send-message/{conversation_id}` (Lines 191-199)
+
+**Before:**
+```python
+assistant_message_obj = ConversationService.add_message(
+    db=db,
+    conversation_id=conversation_id,
+    role="assistant",
+    content=response_text,
+    tokens_used=usage_data['total_tokens'],
+    cost=usage_data['total_cost'],
+    log_files_included=log_files_used
+)
+```
+
+**After:**
+```python
+assistant_message_obj = ConversationService.add_message(
+    db=db,
+    conversation_id=conversation_id,
+    role="assistant",
+    content=response_text,
+    tokens_used=usage_data['total_tokens'],
+    input_tokens=usage_data['input_tokens'],     # NEW
+    output_tokens=usage_data['output_tokens'],   # NEW
+    cost=usage_data['total_cost'],
+    log_files_included=log_files_used
+)
+```
+
+#### Location 2: `/request-logs` (Lines 498-506)
+
+Same pattern as Location 1 - added `input_tokens` and `output_tokens` parameters.
+
+#### Location 3: `/generate-title/{conversation_id}` (Lines 575-589)
+
+Same pattern - added `input_tokens` and `output_tokens` parameters.
+
+---
+
+### API Routes (REST Handlers)
+
+**File:** `app/api/routes.py`
+
+#### Location 1: `POST /api/conversations` (Lines 131-139)
+
+**Before:**
+```python
+ConversationService.add_message(
+    db,
+    conversation.id,
+    "assistant",
+    response_text,
+    tokens_used=usage_data["total_tokens"],
+    cost=usage_data["total_cost"],
+    log_files_included=log_files
+)
+```
+
+**After:**
+```python
+ConversationService.add_message(
+    db,
+    conversation.id,
+    "assistant",
+    response_text,
+    tokens_used=usage_data["total_tokens"],
+    input_tokens=usage_data["input_tokens"],     # NEW
+    output_tokens=usage_data["output_tokens"],   # NEW
+    cost=usage_data["total_cost"],
+    log_files_included=log_files
+)
+```
+
+#### Location 2: `POST /api/conversations/{conversation_id}/messages` (Lines 261-273)
+
+Same pattern as API Location 1 - added `input_tokens` and `output_tokens` parameters.
+
+---
+
+## Data Flow
+
+### Token Usage Data Structure
+
+The `ClaudeService.calculate_cost()` method returns:
+
+```python
+{
+    "input_tokens": 1234,        # Tokens sent to Claude (prompt + context)
+    "output_tokens": 567,        # Tokens generated by Claude (response)
+    "total_tokens": 1801,        # Sum of input + output
+    "input_cost": 0.00370,       # Cost for input tokens
+    "output_cost": 0.00851,      # Cost for output tokens
+    "total_cost": 0.01221        # Total cost
+}
+```
+
+### Complete Flow
+
+1. **User sends message** → Route handler receives request
+2. **ClaudeService.chat()** → Calls Claude API
+3. **API Response** → Returns token breakdown in `usage_data`
+4. **Route Handler** → Passes all token values to `add_message()`
+5. **ConversationService** → Saves all fields to database
+6. **Database** → Stores: `tokens_used`, `input_tokens`, `output_tokens`
+
+---
+
+## Files Changed Summary
+
+| File | Lines | Change Type | Description |
+|------|-------|-------------|-------------|
+| `app/models/schema.py` | 61-62, 73-74 | Addition | Added columns & constraints |
+| `app/migrations/add_token_columns.py` | 1-71 | New File | Migration script |
+| `app/services/conversation.py` | 120-121, 134-135 | Modification | Updated method signature & insert |
+| `app/api/html_routes.py` | 196-197, 503-504, 585-586 | Modification | Added token params (3 locations) |
+| `app/api/routes.py` | 136-137, 269-270 | Modification | Added token params (2 locations) |
+
+**Total Changes:** 5 files modified, 1 file created
+
+---
+
+## Testing & Verification
+
+### Pre-Deployment Checks
+
+```bash
+# 1. Build container with new code
+docker-compose build
+
+# 2. Run migration
+docker exec loggy python /app/app/migrations/add_token_columns.py
+
+# 3. Verify schema
+docker exec loggy sqlite3 /app/data/conversations.db "PRAGMA table_info(messages)"
+```
+
+**Expected Output:**
+```
+8|input_tokens|INTEGER|1|0|0
+9|output_tokens|INTEGER|1|0|0
+```
+
+### Post-Deployment Verification
+
+```bash
+# Check existing data was migrated
+docker exec loggy sqlite3 /app/data/conversations.db \
+  "SELECT id, role, tokens_used, input_tokens, output_tokens FROM messages LIMIT 5"
+```
+
+**Expected Results:**
+- ✅ User messages: `input_tokens = 0`, `output_tokens = 0`
+- ✅ Assistant messages: `output_tokens = tokens_used`, `input_tokens = 0`
+- ✅ All token values ≥ 0
+
+### Functional Testing
+
+1. **Create New Conversation**
+   - Send a message with logs
+   - Check database: `input_tokens` and `output_tokens` should be > 0
+
+2. **Check Backward Compatibility**
+   - Old conversations still load
+   - Token totals still accurate
+   - No errors in logs
+
+---
+
+## Benefits & Use Cases
+
+### Immediate Benefits
+
+1. **Cost Breakdown**
+   - See cost per message type (input vs output)
+   - Identify expensive conversations
+   - Track cache effectiveness
+
+2. **Usage Insights**
+   - Which conversations use lots of context (high input tokens)
+   - Which conversations get long responses (high output tokens)
+   - Trends over time
+
+3. **Data Integrity**
+   - Backward compatible with existing code
+   - No data loss during migration
+   - Database constraints prevent invalid data
+
+### Future Capabilities (Phase 4.2)
+
+- Dashboard showing token usage by conversation
+- Charts: input vs output tokens over time
+- Cost analysis per conversation
+- Identify optimization opportunities
+- Budget tracking and alerts
+
+---
+
+## Rollback Plan
+
+If issues arise, rollback is straightforward:
+
+### Option 1: Revert Code
+```bash
+git revert <commit-hash>
+docker-compose build && docker-compose up -d
+```
+- Database columns remain but aren't used
+- No data loss
+- Application continues working
+
+### Option 2: Remove Columns (if needed)
+```sql
+-- Only if absolutely necessary
+ALTER TABLE messages DROP COLUMN input_tokens;
+ALTER TABLE messages DROP COLUMN output_tokens;
+```
+
+**Note:** SQLite doesn't support DROP COLUMN in older versions. Better to keep columns and ignore them.
+
+---
+
+## Success Criteria ✅
+
+- [x] Schema updated with new columns
+- [x] Migration script created and tested
+- [x] Service layer accepts new parameters
+- [x] All 5 route handlers updated
+- [x] Container builds successfully
+- [x] Application starts without errors
+- [x] Migration runs successfully
+- [x] Existing data preserved
+- [x] New messages save token breakdown
+- [x] Documentation complete
+
+---
+
+**Implementation Time:** 2 hours
+**Testing Time:** 30 minutes
+**Total:** 2.5 hours
+
+**Next Steps:** Phase 4.2 - Token Analytics UI (dashboard and visualizations)

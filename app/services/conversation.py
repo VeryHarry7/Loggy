@@ -117,18 +117,22 @@ class ConversationService:
         role: str,
         content: str,
         tokens_used: int = 0,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
         cost: float = 0.0,
         log_files_included: Optional[List[str]] = None
     ) -> Message:
         """Add a message to a conversation."""
         import json
-        
+
         message = Message(
             conversation_id=conversation_id,
             role=role,
             content=content,
             timestamp=datetime.utcnow().isoformat(),
             tokens_used=tokens_used,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             cost=cost,
             log_files_included=json.dumps(log_files_included) if log_files_included else None
         )
@@ -214,33 +218,69 @@ class ConversationService:
     
     @staticmethod
     def get_stats(db: Session) -> dict:
-        """Get overall statistics."""
+        """Get overall statistics including token breakdown."""
         total_conversations = db.query(Conversation).count()
         total_messages = db.query(Message).count()
-        
+
         # Sum of tokens and costs
         token_sum = db.query(func.sum(Conversation.total_tokens)).scalar() or 0
         cost_sum = db.query(func.sum(Conversation.total_cost)).scalar() or 0.0
-        
+
+        # Token breakdown (input vs output)
+        input_tokens_sum = db.query(func.sum(Message.input_tokens)).scalar() or 0
+        output_tokens_sum = db.query(func.sum(Message.output_tokens)).scalar() or 0
+
         # Oldest conversation
         oldest = (
             db.query(Conversation)
             .order_by(Conversation.created_at)
             .first()
         )
-        
+
         oldest_date = oldest.created_at if oldest else None
         days_retained = None
         if oldest_date:
             oldest_dt = datetime.fromisoformat(oldest_date)
             days_retained = (datetime.utcnow() - oldest_dt).days
-        
+
+        # Top conversations by cost (top 10)
+        top_conversations = (
+            db.query(Conversation)
+            .filter(Conversation.total_cost > 0)
+            .order_by(desc(Conversation.total_cost))
+            .limit(10)
+            .all()
+        )
+
+        top_convos_data = []
+        for conv in top_conversations:
+            # Get token breakdown for this conversation
+            conv_input = db.query(func.sum(Message.input_tokens)).filter(
+                Message.conversation_id == conv.id
+            ).scalar() or 0
+            conv_output = db.query(func.sum(Message.output_tokens)).filter(
+                Message.conversation_id == conv.id
+            ).scalar() or 0
+
+            top_convos_data.append({
+                "id": conv.id,
+                "title": conv.title[:50],  # Truncate long titles
+                "total_tokens": conv.total_tokens,
+                "input_tokens": int(conv_input),
+                "output_tokens": int(conv_output),
+                "total_cost": float(conv.total_cost),
+                "message_count": db.query(Message).filter(Message.conversation_id == conv.id).count()
+            })
+
         return {
             "total_conversations": total_conversations,
             "total_messages": total_messages,
             "total_tokens_used": int(token_sum),
+            "total_input_tokens": int(input_tokens_sum),
+            "total_output_tokens": int(output_tokens_sum),
             "total_cost": float(cost_sum),
             "database_size_bytes": ConversationService.get_database_size(),
             "oldest_conversation_date": oldest_date,
-            "days_retained": days_retained
+            "days_retained": days_retained,
+            "top_conversations": top_convos_data
         }

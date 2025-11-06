@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, Path
 from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from datetime import datetime
+from typing import Optional
 import html
 import traceback
 import time
@@ -14,6 +15,10 @@ from app.database import get_db_dependency
 from app.services.conversation import ConversationService
 from app.services.claude import ClaudeService
 from app.services.logs import LogService
+from app.services.services import ServicesService
+from app.services.settings import SettingsService
+from app.exceptions import NotFoundError, ValidationError, DatabaseError
+from app.logging_config import DatabaseOperationLogger
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -174,7 +179,9 @@ async def send_message(
         logs = {}
         source_files = []
         if cost_estimate['needs_logs'] and cost_estimate['estimated_cost'] <= 0.01:
-            logs, source_files = LogService.load_logs_for_message(message)
+            # Extract time range from user message (default 1 day if not specified)
+            days_back = LogService.extract_time_range(message)
+            logs, source_files = LogService.load_logs_for_message(message, days_back=days_back)
 
         # Get conversation messages for context
         messages = ConversationService.get_messages(db, conversation_id)
@@ -194,6 +201,8 @@ async def send_message(
             role="assistant",
             content=response_text,
             tokens_used=usage_data['total_tokens'],
+            input_tokens=usage_data['input_tokens'],
+            output_tokens=usage_data['output_tokens'],
             cost=usage_data['total_cost'],
             log_files_included=log_files_used
         )
@@ -300,9 +309,10 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
 @router.get("/conversation/{conversation_id}")
 async def load_conversation(conversation_id: int = Path(..., ge=1), db: Session = Depends(get_db_dependency)):
     """
-    Load all messages for a conversation
+    Load all messages for a conversation with analytics
     """
     from app.exceptions import NotFoundError
+    from jinja2 import Template
 
     # Validate conversation exists
     conversation = ConversationService.get_conversation(db, conversation_id)
@@ -315,6 +325,7 @@ async def load_conversation(conversation_id: int = Path(..., ge=1), db: Session 
     # Build HTML
     html = ""
 
+    # Add all messages
     for msg in messages:
         import json
         log_files = json.loads(msg.log_files_included) if msg.log_files_included else []
@@ -442,13 +453,18 @@ async def export_conversation(conversation_id: int = Path(..., ge=1), db: Sessio
 @router.get("/stats")
 async def get_stats(db: Session = Depends(get_db_dependency)):
     """
-    Get usage statistics
+    Get usage statistics including log metadata
     """
     try:
         stats = ConversationService.get_stats(db)
+
+        # Add log metadata to stats
+        log_metadata = LogService.get_log_metadata()
+        stats['log_metadata'] = log_metadata
+
         html_content = render_stats_dashboard(stats)
         return HTMLResponse(content=html_content)
-        
+
     except Exception as e:
         logger.error(f"Error getting stats: {traceback.format_exc()}")
         return HTMLResponse(content=render_alert('error', 'Error loading stats'), status_code=500)
@@ -484,7 +500,9 @@ async def authorize_logs(
             raise HTTPException(status_code=400, detail="No user message found")
 
         # Load logs for the user's question
-        logs, source_files = LogService.load_logs_for_message(last_user_msg.content)
+        # Extract time range from user message (default 1 day if not specified)
+        days_back = LogService.extract_time_range(last_user_msg.content)
+        logs, source_files = LogService.load_logs_for_message(last_user_msg.content, days_back=days_back)
 
         # Call Claude with logs
         response_text, usage_data, log_files_used = claude_service.chat(
@@ -501,6 +519,8 @@ async def authorize_logs(
             role="assistant",
             content=response_text,
             tokens_used=usage_data['total_tokens'],
+            input_tokens=usage_data['input_tokens'],
+            output_tokens=usage_data['output_tokens'],
             cost=usage_data['total_cost'],
             log_files_included=log_files_used
         )
@@ -578,6 +598,8 @@ async def cancel_logs(
             role="assistant",
             content=response_text,
             tokens_used=usage_data['total_tokens'],
+            input_tokens=usage_data['input_tokens'],
+            output_tokens=usage_data['output_tokens'],
             cost=usage_data['total_cost'],
             log_files_included=[]
         )
@@ -608,4 +630,554 @@ async def cancel_logs(
         logger.error(f"Error in cancel_logs: {traceback.format_exc()}")
         error_html = render_alert('error', f"Error: {str(e)}")
         return HTMLResponse(content=error_html, status_code=500)
+
+
+# ============================================================================
+# SETTINGS ROUTES
+# ============================================================================
+
+@router.get("/settings")
+async def settings_page():
+    """
+    Serve the settings page
+    """
+    try:
+        with open('templates/settings.html', 'r') as f:
+            html_content = f.read()
+        return HTMLResponse(content=html_content)
+    except Exception as e:
+        logger.error(f"Error loading settings page: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail="Error loading settings page")
+
+
+@router.get("/settings/services-list")
+async def get_services_list(db: Session = Depends(get_db_dependency)):
+    """
+    Get list of all services with their log metadata
+    Returns HTML for service items
+    """
+    try:
+        services_with_logs = ServicesService.get_services_with_logs(db)
+
+        # Load service item component
+        template = jinja_env.get_template('components/service_item.html')
+
+        html_parts = []
+        for item in services_with_logs:
+            html = template.module.render_service_item(
+                service=item['service'],
+                log_metadata=item['log_metadata'],
+                has_logs=item['has_logs']
+            )
+            html_parts.append(html)
+
+        return HTMLResponse(content='\n'.join(html_parts))
+
+    except Exception as e:
+        logger.error(f"Error getting services list: {traceback.format_exc()}")
+        return HTMLResponse(
+            content=render_alert('error', 'Error loading services'),
+            status_code=500
+        )
+
+
+@router.get("/settings/unmonitored-containers")
+async def get_unmonitored_containers(db: Session = Depends(get_db_dependency)):
+    """
+    Get running Docker containers that aren't monitored yet
+    """
+    try:
+        unmonitored = ServicesService.get_unmonitored_containers(db)
+
+        if not unmonitored:
+            return HTMLResponse(content='')  # Empty response, no section shown
+
+        # Build HTML for unmonitored containers
+        html = '''
+        <div class="bg-blue-900 bg-opacity-20 border border-blue-700 rounded-lg p-4">
+            <h3 class="text-sm font-semibold text-blue-300 mb-3">
+                🐳 Detected Running Containers
+            </h3>
+            <p class="text-xs text-gray-400 mb-3">
+                These containers are running but not monitored. Click to add them.
+            </p>
+            <div class="space-y-2">
+        '''
+
+        for container in unmonitored:
+            html += f'''
+            <button
+                class="w-full text-left px-4 py-3 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+                hx-post="/html/settings/service/quick-add"
+                hx-vals='{{"name": "{container["name"]}", "display_name": "{container["suggested_display_name"]}"}}'
+                hx-target="#services-list"
+                hx-swap="afterbegin"
+            >
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="text-white font-medium">{container["suggested_display_name"]}</div>
+                        <div class="text-xs text-gray-400">{container["image"]}</div>
+                    </div>
+                    <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                    </svg>
+                </div>
+            </button>
+            '''
+
+        html += '''
+            </div>
+        </div>
+        '''
+
+        return HTMLResponse(content=html)
+
+    except Exception as e:
+        logger.error(f"Error getting unmonitored containers: {traceback.format_exc()}")
+        return HTMLResponse(content='')  # Fail silently for auto-detection
+
+
+@router.post("/settings/service/toggle/{name}")
+@limiter.limit("10/minute")
+async def toggle_service(
+    request: Request,
+    name: str = Path(..., regex="^[a-zA-Z0-9_-]+$", max_length=100),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Toggle service enabled status.
+
+    Args:
+        request: FastAPI request (for rate limiting)
+        name: Service name (alphanumeric, dash, underscore only)
+        db: Database session
+
+    Returns:
+        HTMLResponse with updated service item
+
+    Raises:
+        NotFoundError: If service doesn't exist
+        RateLimitError: If rate limit exceeded
+    """
+    try:
+        with DatabaseOperationLogger("toggle_service", {"service": name}):
+            service = ServicesService.toggle(db, name)
+
+            if not service:
+                raise NotFoundError(resource="Service", identifier=name)
+
+        # Get log metadata
+        log_metadata = LogService.get_log_metadata(service.name).get(service.name)
+        has_logs = log_metadata is not None and log_metadata.get('files', 0) > 0
+
+        # Return updated service item
+        template = jinja_env.get_template('components/service_item.html')
+        html = template.module.render_service_item(
+            service=service,
+            log_metadata=log_metadata,
+            has_logs=has_logs
+        )
+
+        return HTMLResponse(content=html)
+
+    except NotFoundError:
+        raise  # Let error handler format it
+    except Exception as e:
+        logger.error(f"Unexpected error in toggle_service: {traceback.format_exc()}")
+        raise  # Let error handler format it
+
+
+@router.post("/settings/service/add")
+@limiter.limit("5/minute")
+async def add_service(
+    request: Request,
+    name: str = Form(..., regex="^[a-zA-Z0-9_-]+$", min_length=1, max_length=100),
+    display_name: str = Form(..., min_length=1, max_length=200),
+    log_source: str = Form(..., min_length=1, max_length=500),
+    enabled: bool = Form(False),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Add a new custom service.
+
+    Args:
+        request: FastAPI request (for rate limiting)
+        name: Service name (alphanumeric, dash, underscore only)
+        display_name: Human-readable name
+        log_source: Log source (will be prefixed with docker: or file:)
+        enabled: Whether to enable immediately
+        db: Database session
+
+    Returns:
+        HTMLResponse with new service item
+
+    Raises:
+        ValidationError: If service already exists or input invalid
+        RateLimitError: If rate limit exceeded
+    """
+    try:
+        # Format log_source based on type
+        if not log_source.startswith('docker:') and not log_source.startswith('file:'):
+            if '/' in log_source:
+                log_source = f'file:{log_source}'
+            else:
+                log_source = f'docker:{log_source}'
+
+        with DatabaseOperationLogger("create_service", {"name": name, "display_name": display_name}):
+            service = ServicesService.create(
+                db=db,
+                name=name,
+                display_name=display_name,
+                log_source=log_source,
+                enabled=enabled
+            )
+
+        # Return new service item HTML
+        template = jinja_env.get_template('components/service_item.html')
+        html = template.module.render_service_item(
+            service=service,
+            log_metadata=None,
+            has_logs=False
+        )
+
+        return HTMLResponse(content=html)
+
+    except IntegrityError as e:
+        raise ValidationError(field="name", message=f'Service "{name}" already exists')
+    except ValueError as e:
+        raise ValidationError(field="log_source", message=str(e))
+    except Exception as e:
+        logger.error(f"Unexpected error in add_service: {traceback.format_exc()}")
+        raise  # Let error handler format it
+
+
+@router.post("/settings/service/quick-add")
+@limiter.limit("10/minute")
+async def quick_add_service(
+    request: Request,
+    name: str = Form(..., regex="^[a-zA-Z0-9_-]+$", min_length=1, max_length=100),
+    display_name: str = Form(..., min_length=1, max_length=200),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Quick-add a detected Docker container.
+
+    Args:
+        request: FastAPI request (for rate limiting)
+        name: Container name
+        display_name: Human-readable name
+        db: Database session
+
+    Returns:
+        HTMLResponse with new service item or warning if already exists
+
+    Raises:
+        ValidationError: If input invalid
+        RateLimitError: If rate limit exceeded
+    """
+    try:
+        with DatabaseOperationLogger("quick_add_service", {"name": name}):
+            service = ServicesService.create(
+                db=db,
+                name=name,
+                display_name=display_name,
+                log_source=f'docker:{name}',
+                enabled=True  # Auto-enable detected containers
+            )
+
+        # Return new service item HTML
+        template = jinja_env.get_template('components/service_item.html')
+        html = template.module.render_service_item(
+            service=service,
+            log_metadata=None,
+            has_logs=False
+        )
+
+        return HTMLResponse(content=html)
+
+    except IntegrityError:
+        # Already exists - return warning but don't fail
+        return HTMLResponse(
+            content=render_alert('warning', f'{display_name} is already configured'),
+            status_code=200
+        )
+    except Exception as e:
+        logger.error(f"Unexpected error in quick_add_service: {traceback.format_exc()}")
+        raise  # Let error handler format it
+
+
+@router.get("/settings/service/test/{name}")
+@limiter.limit("10/minute")
+async def test_service_connection(
+    request: Request,
+    name: str = Path(..., regex="^[a-zA-Z0-9_-]+$", max_length=100),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Test log connection for a service.
+
+    Args:
+        request: FastAPI request (for rate limiting)
+        name: Service name
+        db: Database session
+
+    Returns:
+        HTMLResponse with test results
+
+    Raises:
+        NotFoundError: If service doesn't exist
+        RateLimitError: If rate limit exceeded
+    """
+    try:
+        # Verify service exists first
+        service = ServicesService.get_by_name(db, name)
+        if not service:
+            raise NotFoundError(resource="Service", identifier=name)
+
+        # Test the connection
+        result = ServicesService.test_log_connection(db, name)
+
+        if result['success']:
+            html = f'''
+            <div class="mt-3 p-3 bg-green-900 bg-opacity-20 border border-green-700 rounded-lg">
+                <div class="flex items-start space-x-2">
+                    <svg class="w-5 h-5 text-green-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                    </svg>
+                    <div class="flex-1">
+                        <div class="text-sm font-medium text-green-300">{html.escape(result['message'])}</div>
+                        <div class="mt-2 text-xs text-gray-400">
+                            <div><strong>Available files:</strong></div>
+                            <ul class="list-disc list-inside ml-2 mt-1">
+                                {''.join(f'<li>{html.escape(f)}</li>' for f in result['log_files'][:3])}
+                            </ul>
+                        </div>
+                        {f'<div class="mt-2 text-xs text-gray-400"><strong>Sample (first 3 lines):</strong><pre class="mt-1 p-2 bg-gray-800 rounded text-xs overflow-x-auto">{html.escape(chr(10).join(result["sample_lines"][:3]))}</pre></div>' if result['sample_lines'] else ''}
+                    </div>
+                </div>
+            </div>
+            '''
+        else:
+            html = f'''
+            <div class="mt-3 p-3 bg-red-900 bg-opacity-20 border border-red-700 rounded-lg">
+                <div class="flex items-start space-x-2">
+                    <svg class="w-5 h-5 text-red-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                    <div class="flex-1">
+                        <div class="text-sm font-medium text-red-300">{html.escape(result['message'])}</div>
+                        <div class="mt-1 text-xs text-gray-400">
+                            Make sure log aggregation is running and collecting logs for this service.
+                        </div>
+                    </div>
+                </div>
+            </div>
+            '''
+
+        return HTMLResponse(content=html)
+
+    except NotFoundError:
+        raise  # Let error handler format it
+    except Exception as e:
+        logger.error(f"Unexpected error in test_service_connection: {traceback.format_exc()}")
+        raise  # Let error handler format it
+
+
+@router.post("/settings/service/update/{name}")
+@limiter.limit("10/minute")
+async def update_service(
+    request: Request,
+    name: str = Path(..., regex="^[a-zA-Z0-9_-]+$", max_length=100),
+    display_name: str = Form(...),
+    log_source: str = Form(...),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Update a service.
+    """
+    try:
+        # Update the service
+        service = ServicesService.update(
+            db,
+            name=name,
+            display_name=display_name,
+            log_source=log_source
+        )
+
+        # Get log metadata
+        log_metadata = LogService.get_log_metadata(name)
+        has_logs = log_metadata is not None and log_metadata.get('files', 0) > 0
+
+        # Render updated service item
+        template = jinja_env.get_template('components/service_item.html')
+        html = template.module.render_service_item(
+            service=service,
+            log_metadata=log_metadata.get(name) if log_metadata else None,
+            has_logs=has_logs
+        )
+
+        logger.info(f"Service updated: {name}")
+        return HTMLResponse(content=html)
+
+    except ValueError as e:
+        logger.warning(f"Service not found for update: {name}")
+        raise NotFoundError(resource="Service", identifier=name)
+    except Exception as e:
+        logger.error(f"Error updating service: {traceback.format_exc()}")
+        raise
+
+
+@router.delete("/settings/service/delete/{name}")
+@limiter.limit("10/minute")
+async def delete_service(
+    request: Request,
+    name: str = Path(..., regex="^[a-zA-Z0-9_-]+$", max_length=100),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Delete a service.
+    """
+    try:
+        deleted = ServicesService.delete(db, name)
+
+        if not deleted:
+            raise NotFoundError(resource="Service", identifier=name)
+
+        logger.info(f"Service deleted: {name}")
+        return HTMLResponse(content="", status_code=200)
+
+    except NotFoundError:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting service: {traceback.format_exc()}")
+        raise
+
+
+@router.get("/settings/context")
+async def get_context(db: Session = Depends(get_db_dependency)):
+    """
+    Get current user context
+    Returns the context as plain text to populate textarea
+    """
+    try:
+        context = SettingsService.get_user_context(db)
+        return HTMLResponse(content=context if context else "")
+    except Exception as e:
+        logger.error(f"Error loading context: {traceback.format_exc()}")
+        return HTMLResponse(content="")
+
+
+@router.post("/settings/context")
+@limiter.limit("10/minute")
+async def save_context(
+    request: Request,
+    context: str = Form(...),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Save user context
+    """
+    try:
+        # Get or create the user_context setting
+        setting = SettingsService.get(db, 'user_context')
+
+        if setting:
+            # Update existing
+            SettingsService.set(db, 'user_context', context)
+        else:
+            # Create new
+            SettingsService.create(
+                db,
+                key='user_context',
+                value=context,
+                category='context',
+                data_type='string',
+                description='User-provided context about their server environment'
+            )
+
+        logger.info(f"User context updated ({len(context)} characters)")
+        return HTMLResponse(content="", status_code=200)
+
+    except Exception as e:
+        logger.error(f"Error saving context: {traceback.format_exc()}")
+        raise
+
+
+@router.get("/settings/app")
+async def get_app_settings(db: Session = Depends(get_db_dependency)):
+    """
+    Get current app settings values
+    Returns JSON with current settings
+    """
+    try:
+        settings = {
+            'enable_log_preprocessing': SettingsService.get_value(db, 'enable_log_preprocessing', True),
+            'max_log_size_kb': SettingsService.get_value(db, 'max_log_size_kb', 500),
+            'default_days_back': SettingsService.get_value(db, 'default_days_back', 1),
+            'enable_inference': SettingsService.get_value(db, 'enable_inference', False),
+            'max_tokens_per_request': SettingsService.get_value(db, 'max_tokens_per_request', 100000),
+            'context_message_limit': SettingsService.get_value(db, 'context_message_limit', 30),
+        }
+
+        from fastapi.responses import JSONResponse
+        return JSONResponse(content=settings)
+    except Exception as e:
+        logger.error(f"Error loading app settings: {traceback.format_exc()}")
+        return JSONResponse(content={
+            'enable_log_preprocessing': True,
+            'max_log_size_kb': 500,
+            'default_days_back': 1,
+            'enable_inference': False,
+            'max_tokens_per_request': 100000,
+            'context_message_limit': 30,
+        })
+
+
+@router.post("/settings/app")
+@limiter.limit("10/minute")
+async def save_app_settings(
+    request: Request,
+    enable_log_preprocessing: Optional[str] = Form(None),
+    max_log_size_kb: int = Form(...),
+    default_days_back: int = Form(...),
+    enable_inference: Optional[str] = Form(None),
+    max_tokens_per_request: int = Form(...),
+    context_message_limit: int = Form(...),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Save application settings
+    """
+    try:
+        settings_to_save = {
+            'enable_log_preprocessing': (enable_log_preprocessing == 'true', 'app', 'boolean'),
+            'max_log_size_kb': (max_log_size_kb, 'app', 'integer'),
+            'default_days_back': (default_days_back, 'app', 'integer'),
+            'enable_inference': (enable_inference == 'true' if enable_inference else False, 'ai', 'boolean'),
+            'max_tokens_per_request': (max_tokens_per_request, 'ai', 'integer'),
+            'context_message_limit': (context_message_limit, 'app', 'integer'),
+        }
+
+        for key, (value, category, data_type) in settings_to_save.items():
+            setting = SettingsService.get(db, key)
+
+            if setting:
+                # Update existing
+                SettingsService.set(db, key, value)
+            else:
+                # Create new
+                SettingsService.create(
+                    db,
+                    key=key,
+                    value=value,
+                    category=category,
+                    data_type=data_type
+                )
+
+        logger.info(f"Application settings updated")
+        return HTMLResponse(content="", status_code=200)
+
+    except Exception as e:
+        logger.error(f"Error saving app settings: {traceback.format_exc()}")
+        raise
 
