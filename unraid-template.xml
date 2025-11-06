@@ -1,0 +1,82 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Loggy</Name>
+  <Repository>loggy/loggy:latest</Repository>
+  <Registry>https://hub.docker.com/r/loggy/loggy</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/yourusername/loggy/issues</Support>
+  <Project>https://github.com/yourusername/loggy</Project>
+  <Overview>
+    AI-Powered Log Analysis Chat Interface for Unraid
+
+    Loggy is an intelligent log analysis tool that uses Claude AI to help you understand and troubleshoot your Unraid server logs through natural conversation. Instead of manually searching through logs, simply ask Loggy questions about your system in plain English.
+
+    KEY FEATURES:
+    - Natural language log analysis using Claude AI
+    - Multi-service log monitoring (Docker containers, system logs)
+    - Smart log preprocessing and context extraction
+    - Conversation history with export capabilities
+    - Token usage tracking and cost management
+    - Secure, read-only log access
+
+    REQUIREMENTS:
+    - Anthropic API key (get free credits at https://console.anthropic.com/)
+    - Aggregated logs from your Docker containers and system
+
+    SETUP:
+    1. Get your Anthropic API key from https://console.anthropic.com/
+    2. Install Loggy and enter your API key in the template
+    3. Configure log paths to point to your aggregated logs
+    4. Access the web interface at http://your-server-ip:8181
+    5. Configure monitored services in Settings
+
+    Optional: Set up the log aggregation script to automatically collect logs daily
+  </Overview>
+  <Category>Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8181]</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/yourusername/loggy/master/icon.png</Icon>
+  <ExtraParams>--health-cmd="curl -f http://localhost:5000/api/health || exit 1" --health-interval=30s --health-timeout=3s --health-retries=3</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled></DateInstalled>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>
+    Anthropic API Key (https://console.anthropic.com/)
+
+    Log Aggregation: This container reads logs but doesn't collect them. You need to set up log aggregation separately. See documentation for the included aggregate-logs.sh script.
+  </Requires>
+  <Config Name="Web UI Port" Target="5000" Default="8181" Mode="tcp" Description="Port for accessing the Loggy web interface" Type="Port" Display="always" Required="true" Mask="false">8181</Config>
+
+  <Config Name="Database Directory" Target="/app/data" Default="/mnt/user/appdata/loggy/data" Mode="rw" Description="Directory for storing the SQLite database with conversations and settings" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/loggy/data</Config>
+
+  <Config Name="Logs Directory" Target="/app/logs" Default="/mnt/user/appdata/loggy/logs/aggregated" Mode="ro" Description="Directory containing aggregated logs (read-only for security). Point this to where you store your collected logs." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/loggy/logs/aggregated</Config>
+
+  <Config Name="Exports Directory" Target="/app/exports" Default="/mnt/user/appdata/loggy/exports" Mode="rw" Description="Directory for saving conversation exports" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/loggy/exports</Config>
+
+  <Config Name="Docker Socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Docker socket for container management features (optional but recommended)" Type="Path" Display="always" Required="false" Mask="false">/var/run/docker.sock</Config>
+
+  <Config Name="Anthropic API Key" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Your Anthropic API key (REQUIRED). Get one free at https://console.anthropic.com/" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+
+  <Config Name="Server IP" Target="SERVER_IP" Default="" Mode="" Description="Your Unraid server's IP address for CORS (optional but recommended)" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+
+  <Config Name="Timezone" Target="TZ" Default="America/Los_Angeles" Mode="" Description="Timezone for log timestamps (e.g., America/New_York, Europe/London)" Type="Variable" Display="always" Required="false" Mask="false">America/Los_Angeles</Config>
+
+  <Config Name="Claude Model" Target="CLAUDE_MODEL" Default="claude-sonnet-4-20250514" Mode="" Description="Claude model to use (sonnet-4 is recommended for balance of speed and quality)" Type="Variable" Display="advanced" Required="false" Mask="false">claude-sonnet-4-20250514</Config>
+
+  <Config Name="Max Tokens" Target="MAX_TOKENS" Default="4096" Mode="" Description="Maximum tokens per response (increase for longer responses, decrease to save costs)" Type="Variable" Display="advanced" Required="false" Mask="false">4096</Config>
+
+  <Config Name="Log Level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="Application log level: DEBUG, INFO, WARNING, ERROR" Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+
+  <Config Name="Database Max Size (GB)" Target="DATABASE_MAX_SIZE_GB" Default="1.0" Mode="" Description="Maximum database size in GB before cleanup warnings" Type="Variable" Display="advanced" Required="false" Mask="false">1.0</Config>
+
+  <Config Name="Min Retention Days" Target="MIN_RETENTION_DAYS" Default="90" Mode="" Description="Minimum number of days to retain conversation history" Type="Variable" Display="advanced" Required="false" Mask="false">90</Config>
+
+  <Config Name="UID" Target="PUID" Default="99" Mode="" Description="User ID (99 = nobody on Unraid)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+
+  <Config Name="GID" Target="PGID" Default="100" Mode="" Description="Group ID (100 = users on Unraid)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>

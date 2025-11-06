@@ -1,0 +1,52 @@
+# ============================================
+# Loggy - Simple Docker Compose Configuration
+# Quick start with sensible defaults
+# ============================================
+version: '3.8'
+
+services:
+  loggy:
+    build:
+      context: .
+      dockerfile: Dockerfile.optimized
+    image: loggy/loggy:latest
+    container_name: loggy
+    restart: unless-stopped
+
+    ports:
+      - "8181:5000"
+
+    volumes:
+      # Create local directories for data persistence
+      - ./data:/app/data:rw
+      - ./logs/aggregated:/app/logs:ro
+      - ./exports:/app/exports:rw
+      # Uncomment to enable Docker container management features:
+      # - /var/run/docker.sock:/var/run/docker.sock:rw
+
+    environment:
+      # Load API key from .env file
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+
+      # Use local paths (matching volumes above)
+      - DATABASE_PATH=/app/data/conversations.db
+      - LOGS_AGGREGATED_PATH=/app/logs
+      - EXPORTS_PATH=/app/exports
+
+      # Basic configuration
+      - TZ=UTC
+      - LOG_LEVEL=INFO
+
+    env_file:
+      - .env
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    name: loggy-network

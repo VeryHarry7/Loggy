@@ -24,7 +24,16 @@
       "Bash(apt-get install:*)",
       "Bash(docker-compose up:*)",
       "Bash(python:*)",
-      "Bash(loggy:latest)"
+      "Bash(loggy:latest)",
+      "Bash(chmod:*)",
+      "Bash(./build.sh:*)",
+      "Bash(curl:*)",
+      "Bash(chown:*)",
+      "Bash(for:*)",
+      "Bash(do docker exec loggy-test-volumes curl -s -w \"%{time_total}s\\n\" -o /dev/null http://localhost:5000/api/health)",
+      "Bash(done)",
+      "Bash(do docker exec loggy-test-volumes curl -s -w \"%{time_total}s\\n\" -o /dev/null http://localhost:5000/)",
+      "Bash(docker-compose:*)"
     ],
     "deny": [],
     "ask": []
