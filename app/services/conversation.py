@@ -120,7 +120,8 @@ class ConversationService:
         input_tokens: int = 0,
         output_tokens: int = 0,
         cost: float = 0.0,
-        log_files_included: Optional[List[str]] = None
+        log_files_included: Optional[List[str]] = None,
+        analysis_metadata: Optional[dict] = None
     ) -> Message:
         """Add a message to a conversation."""
         import json
@@ -134,7 +135,8 @@ class ConversationService:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost=cost,
-            log_files_included=json.dumps(log_files_included) if log_files_included else None
+            log_files_included=json.dumps(log_files_included) if log_files_included else None,
+            analysis_metadata=json.dumps(analysis_metadata) if analysis_metadata else None
         )
         
         db.add(message)

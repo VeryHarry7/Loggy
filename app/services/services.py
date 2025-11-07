@@ -4,13 +4,18 @@ Manages monitored_services table - which services to collect logs from.
 """
 import os
 import subprocess
+import logging
 from typing import List, Optional, Dict
 from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from anthropic import Anthropic
 
 from app.models.schema import MonitoredService
 from app.services.logs import LogService
+from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class ServicesService:
@@ -119,7 +124,8 @@ class ServicesService:
         name: str,
         display_name: str,
         log_source: str,
-        enabled: bool = False
+        enabled: bool = False,
+        description: Optional[str] = None
     ) -> MonitoredService:
         """
         Create a new monitored service.
@@ -130,6 +136,7 @@ class ServicesService:
             display_name: Human-readable name
             log_source: Source of logs ('docker:container' or 'file:/path')
             enabled: Whether service is enabled
+            description: Optional description (AI-generated or user-provided)
 
         Returns:
             Created service
@@ -146,6 +153,7 @@ class ServicesService:
             name=name,
             display_name=display_name,
             log_source=log_source,
+            description=description,
             enabled=enabled,
             created_at=datetime.utcnow().isoformat(),
             updated_at=datetime.utcnow().isoformat()
@@ -166,7 +174,8 @@ class ServicesService:
         name: str,
         display_name: Optional[str] = None,
         log_source: Optional[str] = None,
-        enabled: Optional[bool] = None
+        enabled: Optional[bool] = None,
+        description: Optional[str] = None
     ) -> MonitoredService:
         """
         Update a service.
@@ -177,6 +186,7 @@ class ServicesService:
             display_name: New display name (optional)
             log_source: New log source (optional)
             enabled: New enabled status (optional)
+            description: New description (optional)
 
         Returns:
             Updated service
@@ -198,6 +208,9 @@ class ServicesService:
 
         if enabled is not None:
             service.enabled = enabled
+
+        if description is not None:
+            service.description = description
 
         service.updated_at = datetime.utcnow().isoformat()
         db.commit()
@@ -223,6 +236,56 @@ class ServicesService:
         db.delete(service)
         db.commit()
         return True
+
+    @staticmethod
+    def generate_description(service_name: str, display_name: str) -> Optional[str]:
+        """
+        Generate an AI description for a service using Claude Haiku.
+
+        Args:
+            service_name: The service name (e.g., 'testies', 'jellyfin')
+            display_name: The service display name
+
+        Returns:
+            Generated description or None if generation fails
+        """
+        try:
+            client = Anthropic(api_key=settings.anthropic_api_key)
+
+            prompt = f"""You are helping describe a Docker service/application for log analysis context.
+
+Service name: {service_name}
+Display name: {display_name}
+
+Provide a concise 1-sentence description (max 100 characters) that explains what this service does or what it's typically used for. Focus on the service's primary purpose for log analysis context.
+
+Examples:
+- jellyfin: "Media server for streaming movies, TV shows, and music"
+- nginx: "Web server and reverse proxy"
+- prowlarr: "Indexer manager for download automation"
+
+If you don't recognize this service, provide a generic description like "Custom service" or "Docker container service".
+
+Description:"""
+
+            response = client.messages.create(
+                model="claude-3-5-haiku-20241022",
+                max_tokens=100,
+                messages=[{"role": "user", "content": prompt}]
+            )
+
+            description = response.content[0].text.strip()
+
+            # Limit to 500 chars (database constraint)
+            if len(description) > 500:
+                description = description[:497] + "..."
+
+            logger.info(f"Generated description for '{service_name}': {description}")
+            return description
+
+        except Exception as e:
+            logger.error(f"Failed to generate description for '{service_name}': {e}")
+            return None
 
     @staticmethod
     def get_services_with_logs(db: Session) -> List[Dict]:
@@ -321,69 +384,3 @@ class ServicesService:
                 'sample_lines': []
             }
 
-    @staticmethod
-    def detect_running_containers() -> List[Dict]:
-        """
-        Detect running Docker containers that could be monitored.
-
-        Returns:
-            List of dicts with container info:
-            [{
-                'name': str,
-                'image': str,
-                'status': str,
-                'suggested_display_name': str
-            }]
-        """
-        try:
-            # Run docker ps to get running containers
-            result = subprocess.run(
-                ['docker', 'ps', '--format', '{{.Names}}|{{.Image}}|{{.Status}}'],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-
-            if result.returncode != 0:
-                return []
-
-            containers = []
-            for line in result.stdout.strip().split('\n'):
-                if not line:
-                    continue
-
-                parts = line.split('|')
-                if len(parts) >= 2:
-                    name = parts[0]
-                    image = parts[1]
-                    status = parts[2] if len(parts) > 2 else 'running'
-
-                    # Generate suggested display name
-                    display_name = name.replace('-', ' ').replace('_', ' ').title()
-
-                    containers.append({
-                        'name': name,
-                        'image': image,
-                        'status': status,
-                        'suggested_display_name': display_name
-                    })
-
-            return containers
-
-        except (subprocess.TimeoutExpired, FileNotFoundError, Exception):
-            # Docker not available or timeout
-            return []
-
-    @staticmethod
-    def get_unmonitored_containers(db: Session) -> List[Dict]:
-        """
-        Get running containers that are not yet in monitored_services.
-
-        Returns:
-            List of container dicts that could be added
-        """
-        all_containers = ServicesService.detect_running_containers()
-        existing_services = {s.name for s in ServicesService.get_all(db)}
-
-        unmonitored = [c for c in all_containers if c['name'] not in existing_services]
-        return unmonitored

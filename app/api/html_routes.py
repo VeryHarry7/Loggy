@@ -1,22 +1,27 @@
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Path
 from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List, Dict
 import html
 import traceback
 import time
 import logging
+import os
+import json
+import asyncio
 from jinja2 import Environment, FileSystemLoader
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from app.database import get_db_dependency
+from app.database import get_db_dependency, get_db
 from app.services.conversation import ConversationService
 from app.services.claude import ClaudeService
 from app.services.logs import LogService
 from app.services.services import ServicesService
 from app.services.settings import SettingsService
+from app.services.inference import InferenceService, HaikuUnavailableError, AnalysisMode
 from app.exceptions import NotFoundError, ValidationError, DatabaseError
 from app.logging_config import DatabaseOperationLogger
 
@@ -27,9 +32,48 @@ logger = logging.getLogger(__name__)
 limiter = Limiter(key_func=get_remote_address)
 
 claude_service = ClaudeService()
+# Note: InferenceService is now created per-request with user's configured services
 
 # Set up Jinja2 environment for components
 jinja_env = Environment(loader=FileSystemLoader('templates'))
+
+async def generate_service_description_background(service_name: str, display_name: str):
+    """
+    Background task to generate AI description for a service asynchronously.
+
+    Args:
+        service_name: Service name
+        display_name: Service display name
+    """
+    try:
+        logger.info(f"🤖 Starting async description generation for '{service_name}'")
+
+        # Run the synchronous AI call in a thread pool to avoid blocking
+        loop = asyncio.get_event_loop()
+        description = await loop.run_in_executor(
+            None,
+            ServicesService.generate_description,
+            service_name,
+            display_name
+        )
+
+        if description:
+            # Update the service with the generated description
+            db = next(get_db())
+            try:
+                ServicesService.update(
+                    db=db,
+                    name=service_name,
+                    description=description
+                )
+                logger.info(f"✓ Description updated for '{service_name}': {description[:50]}...")
+            finally:
+                db.close()
+        else:
+            logger.warning(f"⚠️ Description generation failed for '{service_name}'")
+
+    except Exception as e:
+        logger.error(f"Error in background description generation for '{service_name}': {e}")
 
 def render_message(role: str, content: str, timestamp: str, tokens: int = 0, cost: float = 0.0, log_files: list = None) -> str:
     """
@@ -113,8 +157,132 @@ def render_stats_dashboard(stats: dict) -> str:
     return template.module.render(stats)
 
 
+def render_service_selector(
+    available_services: list,
+    default_selected: list,
+    conversation_id: int,
+    user_message: str,
+    clarification: Optional[str] = None
+) -> str:
+    """
+    Render service selector using the service_selector component macro
+
+    Args:
+        available_services: List of dicts with 'name', 'display_name', 'description'
+        default_selected: List of service names to pre-select
+        conversation_id: ID of the conversation
+        user_message: The original user message
+        clarification: Optional clarification question from inference
+    """
+    # Load the service selector component template
+    template = jinja_env.get_template('components/service_selector.html')
+
+    # Render the macro
+    return template.module.render(
+        available_services=available_services,
+        default_selected=default_selected,
+        conversation_id=conversation_id,
+        user_message=user_message,
+        clarification=clarification
+    )
+
+
+def get_available_services(db: Session) -> list:
+    """
+    Get list of available services for selection.
+
+    Returns list of dicts with:
+    - name: Service identifier
+    - display_name: Human-readable name
+    - description: Brief description
+    """
+    # Get monitored services from database
+    monitored = ServicesService.get_all(db)
+
+    services = []
+    for svc in monitored:
+        services.append({
+            'name': svc.name,
+            'display_name': svc.display_name,
+            'description': f"Log source: {svc.log_source}"
+        })
+
+    # Add default services if none configured
+    if not services:
+        default_services = [
+            {'name': 'jellyfin', 'display_name': 'Jellyfin', 'description': 'Media server logs'},
+            {'name': 'sabnzbd', 'display_name': 'SABnzbd', 'description': 'Usenet downloader logs'},
+            {'name': 'radarr', 'display_name': 'Radarr', 'description': 'Movie management logs'},
+            {'name': 'sonarr', 'display_name': 'Sonarr', 'description': 'TV series management logs'},
+            {'name': 'syslog', 'display_name': 'System', 'description': 'System logs (disk, hardware)'},
+            {'name': 'nginx', 'display_name': 'Nginx', 'description': 'Web server logs'},
+            {'name': 'docker', 'display_name': 'Docker', 'description': 'Container management logs'},
+        ]
+        services = default_services
+
+    return services
+
+
+def estimate_log_cost_from_inference(
+    services: list,
+    time_range_days: int,
+    analysis_mode: AnalysisMode
+) -> dict:
+    """
+    Estimate log loading cost based on inference results.
+
+    Args:
+        services: List of service names
+        time_range_days: Number of days to load
+        analysis_mode: Analysis mode (smart/focused/full)
+
+    Returns:
+        Dict with estimated_cost, estimated_tokens, source_files, total_size_kb, mode
+    """
+    from datetime import timedelta
+
+    total_size_kb = 0
+    source_files = []
+
+    # Check each service's log files
+    for service in services:
+        for day_offset in range(time_range_days):
+            date = (datetime.utcnow() - timedelta(days=day_offset)).strftime('%Y%m%d')
+            log_path = LogService.get_log_file_path(service, date)
+
+            if log_path and os.path.exists(log_path):
+                size_kb = os.path.getsize(log_path) / 1024
+                total_size_kb += size_kb
+                source_files.append(f"{service}-{date}.log")
+
+    # Apply preprocessing multiplier
+    if analysis_mode == AnalysisMode.SMART_SUMMARY:
+        total_size_kb *= 0.1  # 90% reduction
+    elif analysis_mode == AnalysisMode.FOCUSED:
+        total_size_kb *= 0.3  # 70% reduction
+    # FULL_INSPECTION: no reduction
+
+    # Estimate tokens (rough: 1KB ≈ 3 tokens)
+    estimated_tokens = int(total_size_kb * 3)
+
+    # Estimate cost (Sonnet pricing: $3/M input + $15/M output)
+    # Assume 80% input, 20% output for rough estimate
+    input_cost = (estimated_tokens * 0.8 / 1_000_000) * 3.0
+    output_cost = (estimated_tokens * 0.2 / 1_000_000) * 15.0
+    estimated_cost = input_cost + output_cost
+
+    return {
+        'estimated_cost': estimated_cost,
+        'estimated_tokens': estimated_tokens,
+        'source_files': source_files,
+        'total_size_kb': total_size_kb,
+        'mode': analysis_mode.value,
+        'needs_logs': bool(services)
+    }
+
+
 @router.post("/send-message/{conversation_id}")
-@limiter.limit("5/minute")
+@limiter.limit("10/minute")
 async def send_message(
     request: Request,
     conversation_id: int = Path(..., ge=1),
@@ -162,39 +330,138 @@ async def send_message(
             timestamp=user_message_obj.timestamp
         )
 
-        # Check if logs are needed and estimate cost
-        cost_estimate = LogService.estimate_log_cost(message)
+        # Get conversation history for inference context
+        messages = ConversationService.get_messages(db, conversation_id)
 
-        # If logs are needed and cost > $0.01, require authorization
-        if cost_estimate['needs_logs'] and cost_estimate['estimated_cost'] > 0.01:
-            # Return authorization request using component
+        # Get user's configured services for inference
+        configured_services = ServicesService.get_enabled(db)
+        available_service_names = [s.name for s in configured_services]
+
+        # Build service descriptions dict (name -> description)
+        service_descriptions = {
+            s.name: s.description
+            for s in configured_services
+            if s.description  # Only include services with descriptions
+        }
+
+        # Fallback to common defaults if no services configured
+        if not available_service_names:
+            available_service_names = [
+                'jellyfin', 'radarr', 'sonarr', 'prowlarr',
+                'syslog', 'nginx', 'docker'
+            ]
+            logger.info(f"ℹ️ No services configured, using defaults: {available_service_names}")
+        else:
+            logger.info(f"✓ Using configured services: {available_service_names}")
+
+        # Try AI-powered inference to determine which services to load
+        inference_result = None
+        try:
+            logger.info("🤖 Running inference to identify relevant services...")
+            # Create inference service with user's configured services and descriptions
+            inference_service = InferenceService(
+                available_services=available_service_names,
+                service_descriptions=service_descriptions
+            )
+            inference_result = inference_service.analyze_intent(
+                user_message=message,
+                conversation_history=messages[:-1]  # Exclude message we just added
+            )
+
+            logger.info(
+                f"✓ Inference complete: services={inference_result.services}, "
+                f"confidence={inference_result.confidence:.2f}, "
+                f"mode={inference_result.analysis_mode.value}"
+            )
+
+            # Check if clarification is needed (low confidence)
+            if inference_result.needs_clarification:
+                # Show service selector with clarification question
+                selector_html = render_service_selector(
+                    available_services=get_available_services(db),
+                    default_selected=inference_result.services,
+                    conversation_id=conversation_id,
+                    user_message=message,
+                    clarification=inference_result.clarification_question
+                )
+                return HTMLResponse(content=user_html + selector_html)
+
+            # Check for auto-escalation suggestion
+            if inference_service.should_auto_escalate(messages, inference_result.confidence):
+                logger.info("💡 Auto-escalation suggested - recommending full analysis")
+                # Add a suggestion message
+                suggestion_html = render_alert(
+                    'info',
+                    'I notice we\'ve been troubleshooting this for a while. Would you like me to perform a complete log analysis? This will provide more detailed insights but may cost more.'
+                )
+                # Still show authorization but with full mode pre-selected
+                inference_result.analysis_mode = AnalysisMode.FULL_INSPECTION
+
+        except HaikuUnavailableError as e:
+            logger.warning(f"⚠️  Inference unavailable: {e}. Falling back to manual selection.")
+            # Fall back to manual service selector
+            selector_html = render_service_selector(
+                available_services=get_available_services(db),
+                default_selected=[],
+                conversation_id=conversation_id,
+                user_message=message,
+                clarification="Automatic service detection is currently unavailable. Please select services manually."
+            )
+            return HTMLResponse(content=user_html + selector_html)
+
+        # If we have inference results, estimate actual log cost
+        if inference_result and inference_result.services:
+            # Calculate log size for authorization
+            cost_estimate = estimate_log_cost_from_inference(
+                services=inference_result.services,
+                time_range_days=inference_result.time_range_days,
+                analysis_mode=inference_result.analysis_mode
+            )
+
+            # Always require authorization when accessing logs (transparency & informed consent)
+            logger.info(f"💰 Requesting authorization for log access (estimated cost: ${cost_estimate['estimated_cost']:.4f})")
             auth_html = render_authorization_popup(
-                services=cost_estimate['services'],
+                services=inference_result.services,
                 cost_estimate=cost_estimate,
                 conversation_id=conversation_id
             )
             return HTMLResponse(content=user_html + auth_html)
 
-        # Otherwise, proceed without logs or with low-cost logs
+        # Proceed with analysis (low cost or no logs needed)
         logs = {}
         source_files = []
-        if cost_estimate['needs_logs'] and cost_estimate['estimated_cost'] <= 0.01:
-            # Extract time range from user message (default 1 day if not specified)
-            days_back = LogService.extract_time_range(message)
-            logs, source_files = LogService.load_logs_for_message(message, days_back=days_back)
+        analysis_metadata = {}
+
+        if inference_result and inference_result.services:
+            logs, source_files = LogService.load_logs_for_message(
+                message,
+                days_back=inference_result.time_range_days,
+                services_override=inference_result.services
+            )
+
+            # Store metadata for state tracking
+            analysis_metadata = {
+                'files_analyzed': source_files,
+                'mode': inference_result.analysis_mode.value,
+                'services': inference_result.services,
+                'time_range': f"{inference_result.time_range_days} day{'s' if inference_result.time_range_days > 1 else ''}",
+                'inference_confidence': inference_result.confidence,
+                'preprocessing_applied': inference_result.analysis_mode != AnalysisMode.FULL_INSPECTION
+            }
 
         # Get conversation messages for context
         messages = ConversationService.get_messages(db, conversation_id)
 
-        # Call Claude
+        # Call Claude with metadata
         response_text, usage_data, log_files_used = claude_service.chat(
             messages=messages[:-1],  # Exclude the message we just added
             new_message=message,
             logs=logs,
-            summary=conversation.summary
+            summary=conversation.summary,
+            log_metadata=analysis_metadata
         )
-        
-        # Store assistant response
+
+        # Store assistant response with analysis metadata
         assistant_message_obj = ConversationService.add_message(
             db=db,
             conversation_id=conversation_id,
@@ -204,7 +471,8 @@ async def send_message(
             input_tokens=usage_data['input_tokens'],
             output_tokens=usage_data['output_tokens'],
             cost=usage_data['total_cost'],
-            log_files_included=log_files_used
+            log_files_included=log_files_used,
+            analysis_metadata=analysis_metadata if analysis_metadata else None
         )
         
         # Update conversation totals
@@ -343,7 +611,7 @@ async def load_conversation(conversation_id: int = Path(..., ge=1), db: Session 
 
 
 @router.get("/new-conversation")
-@limiter.limit("3/minute")
+@limiter.limit("6/minute")
 async def new_conversation(request: Request, db: Session = Depends(get_db_dependency)):
     """
     Create a new conversation and return its ID
@@ -471,7 +739,7 @@ async def get_stats(db: Session = Depends(get_db_dependency)):
 
 
 @router.post("/authorize-logs/{conversation_id}")
-@limiter.limit("5/minute")
+@limiter.limit("10/minute")
 async def authorize_logs(
     request: Request,
     conversation_id: int = Path(..., ge=1),
@@ -632,6 +900,137 @@ async def cancel_logs(
         return HTMLResponse(content=error_html, status_code=500)
 
 
+@router.post("/analyze-with-selection/{conversation_id}")
+async def analyze_with_selection(
+    request: Request,
+    conversation_id: int = Path(..., ge=1),
+    services: List[str] = Form(...),
+    time_range: int = Form(...),
+    analysis_mode: str = Form(...),
+    user_message: str = Form(...),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Analyze logs with manually selected services (fallback when inference fails or user overrides).
+
+    Args:
+        services: List of selected service names
+        time_range: Number of days to analyze
+        analysis_mode: "smart", "focused", or "full"
+        user_message: Original user message
+    """
+    request_start_time = time.time()
+
+    try:
+        # Validate conversation
+        conversation = ConversationService.get_conversation(db, conversation_id)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Get conversation history
+        messages = ConversationService.get_messages(db, conversation_id)
+
+        # Parse analysis mode
+        try:
+            mode = AnalysisMode(analysis_mode)
+        except ValueError:
+            mode = AnalysisMode.SMART_SUMMARY
+
+        logger.info(
+            f"📋 Manual selection: services={services}, "
+            f"time_range={time_range}d, mode={mode.value}"
+        )
+
+        # Estimate cost for confirmation
+        cost_estimate = estimate_log_cost_from_inference(
+            services=services,
+            time_range_days=time_range,
+            analysis_mode=mode
+        )
+
+        # Require authorization for significant cost (>$0.05)
+        if cost_estimate['estimated_cost'] > 0.05:
+            logger.info(f"💰 Cost ${cost_estimate['estimated_cost']:.4f} requires authorization")
+            auth_html = render_authorization_popup(
+                services=services,
+                cost_estimate=cost_estimate,
+                conversation_id=conversation_id
+            )
+            return HTMLResponse(content=auth_html)
+
+        # Load logs with selected services
+        logs, source_files = LogService.load_logs_for_message(
+            user_message=user_message,
+            days_back=time_range,
+            services_override=services
+        )
+
+        # Build analysis metadata
+        analysis_metadata = {
+            'files_analyzed': source_files,
+            'mode': mode.value,
+            'services': services,
+            'time_range': f"{time_range} day{'s' if time_range > 1 else ''}",
+            'manual_selection': True,  # Flag that this was manually selected
+            'preprocessing_applied': mode != AnalysisMode.FULL_INSPECTION
+        }
+
+        # Call Claude with metadata
+        response_text, usage_data, log_files_used = claude_service.chat(
+            messages=messages,
+            new_message=user_message,
+            logs=logs,
+            summary=conversation.summary,
+            log_metadata=analysis_metadata
+        )
+
+        # Store assistant response with metadata
+        assistant_message_obj = ConversationService.add_message(
+            db=db,
+            conversation_id=conversation_id,
+            role="assistant",
+            content=response_text,
+            tokens_used=usage_data['total_tokens'],
+            input_tokens=usage_data['input_tokens'],
+            output_tokens=usage_data['output_tokens'],
+            cost=usage_data['total_cost'],
+            log_files_included=log_files_used,
+            analysis_metadata=analysis_metadata
+        )
+
+        # Update conversation totals
+        ConversationService.update_conversation(
+            db,
+            conversation_id,
+            total_tokens=conversation.total_tokens + usage_data['total_tokens'],
+            total_cost=conversation.total_cost + usage_data['total_cost']
+        )
+
+        # Render assistant message HTML
+        assistant_html = render_message(
+            role="assistant",
+            content=assistant_message_obj.content,
+            timestamp=assistant_message_obj.timestamp,
+            tokens=assistant_message_obj.tokens_used,
+            cost=assistant_message_obj.cost,
+            log_files=log_files_used
+        )
+
+        # Log completion
+        total_time = time.time() - request_start_time
+        logger.info(
+            f"[PERF] ✅ Manual selection analysis completed in {total_time:.2f}s | "
+            f"Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}"
+        )
+
+        return HTMLResponse(content=assistant_html)
+
+    except Exception as e:
+        logger.error(f"Error in analyze_with_selection: {traceback.format_exc()}")
+        error_html = render_alert('error', f"Error: {str(e)}")
+        return HTMLResponse(content=error_html, status_code=500)
+
+
 # ============================================================================
 # SETTINGS ROUTES
 # ============================================================================
@@ -679,62 +1078,6 @@ async def get_services_list(db: Session = Depends(get_db_dependency)):
             content=render_alert('error', 'Error loading services'),
             status_code=500
         )
-
-
-@router.get("/settings/unmonitored-containers")
-async def get_unmonitored_containers(db: Session = Depends(get_db_dependency)):
-    """
-    Get running Docker containers that aren't monitored yet
-    """
-    try:
-        unmonitored = ServicesService.get_unmonitored_containers(db)
-
-        if not unmonitored:
-            return HTMLResponse(content='')  # Empty response, no section shown
-
-        # Build HTML for unmonitored containers
-        html = '''
-        <div class="bg-blue-900 bg-opacity-20 border border-blue-700 rounded-lg p-4">
-            <h3 class="text-sm font-semibold text-blue-300 mb-3">
-                🐳 Detected Running Containers
-            </h3>
-            <p class="text-xs text-gray-400 mb-3">
-                These containers are running but not monitored. Click to add them.
-            </p>
-            <div class="space-y-2">
-        '''
-
-        for container in unmonitored:
-            html += f'''
-            <button
-                class="w-full text-left px-4 py-3 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
-                hx-post="/html/settings/service/quick-add"
-                hx-vals='{{"name": "{container["name"]}", "display_name": "{container["suggested_display_name"]}"}}'
-                hx-target="#services-list"
-                hx-swap="afterbegin"
-            >
-                <div class="flex items-center justify-between">
-                    <div>
-                        <div class="text-white font-medium">{container["suggested_display_name"]}</div>
-                        <div class="text-xs text-gray-400">{container["image"]}</div>
-                    </div>
-                    <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
-                    </svg>
-                </div>
-            </button>
-            '''
-
-        html += '''
-            </div>
-        </div>
-        '''
-
-        return HTMLResponse(content=html)
-
-    except Exception as e:
-        logger.error(f"Error getting unmonitored containers: {traceback.format_exc()}")
-        return HTMLResponse(content='')  # Fail silently for auto-detection
 
 
 @router.post("/settings/service/toggle/{name}")
@@ -832,15 +1175,19 @@ async def add_service(
                 enabled=enabled
             )
 
+        # Trigger async description generation (non-blocking)
+        asyncio.create_task(generate_service_description_background(name, display_name))
+        logger.info(f"Triggered async description generation for '{name}'")
+
         # Return new service item HTML
         template = jinja_env.get_template('components/service_item.html')
-        html = template.module.render_service_item(
+        html_content = template.module.render_service_item(
             service=service,
             log_metadata=None,
             has_logs=False
         )
 
-        return HTMLResponse(content=html)
+        return HTMLResponse(content=html_content)
 
     except IntegrityError as e:
         raise ValidationError(field="name", message=f'Service "{name}" already exists')
@@ -850,60 +1197,6 @@ async def add_service(
         logger.error(f"Unexpected error in add_service: {traceback.format_exc()}")
         raise  # Let error handler format it
 
-
-@router.post("/settings/service/quick-add")
-@limiter.limit("10/minute")
-async def quick_add_service(
-    request: Request,
-    name: str = Form(..., regex="^[a-zA-Z0-9_-]+$", min_length=1, max_length=100),
-    display_name: str = Form(..., min_length=1, max_length=200),
-    db: Session = Depends(get_db_dependency)
-):
-    """
-    Quick-add a detected Docker container.
-
-    Args:
-        request: FastAPI request (for rate limiting)
-        name: Container name
-        display_name: Human-readable name
-        db: Database session
-
-    Returns:
-        HTMLResponse with new service item or warning if already exists
-
-    Raises:
-        ValidationError: If input invalid
-        RateLimitError: If rate limit exceeded
-    """
-    try:
-        with DatabaseOperationLogger("quick_add_service", {"name": name}):
-            service = ServicesService.create(
-                db=db,
-                name=name,
-                display_name=display_name,
-                log_source=f'docker:{name}',
-                enabled=True  # Auto-enable detected containers
-            )
-
-        # Return new service item HTML
-        template = jinja_env.get_template('components/service_item.html')
-        html = template.module.render_service_item(
-            service=service,
-            log_metadata=None,
-            has_logs=False
-        )
-
-        return HTMLResponse(content=html)
-
-    except IntegrityError:
-        # Already exists - return warning but don't fail
-        return HTMLResponse(
-            content=render_alert('warning', f'{display_name} is already configured'),
-            status_code=200
-        )
-    except Exception as e:
-        logger.error(f"Unexpected error in quick_add_service: {traceback.format_exc()}")
-        raise  # Let error handler format it
 
 
 @router.get("/settings/service/test/{name}")

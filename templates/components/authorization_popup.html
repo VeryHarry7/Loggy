@@ -3,7 +3,7 @@
 
   Parameters:
     - services: List of service names that need log access
-    - cost_estimate: Dict with 'estimated_cost', 'estimated_tokens', 'source_files'
+    - cost_estimate: Dict with 'estimated_cost', 'estimated_tokens', 'source_files', 'total_size_kb', 'mode'
     - conversation_id: ID of the conversation
 #}
 
@@ -19,23 +19,58 @@
             {{ lock_icon('6', 'blue-400', 'flex-shrink-0 mt-0.5') }}
             <div class="flex-1">
                 <p class="font-semibold text-gray-100 mb-2">Log Access Authorization Required</p>
-                <p class="text-gray-300 text-sm mb-2">To answer your question, I need to analyze logs from:</p>
-                <ul class="list-disc ml-5 mb-3 text-sm">
-                    {% for service in services %}
-                    <li class="text-gray-300">{{ service }}</li>
-                    {% endfor %}
-                </ul>
-                <div class="bg-gray-800 rounded p-3 mb-3 text-sm">
+                <p class="text-gray-300 text-sm mb-3">To answer your question, I need to analyze logs from the following services:</p>
+
+                <div class="bg-gray-800 border border-gray-600 rounded p-3 mb-3 text-sm space-y-2">
+                    <div class="flex items-start space-x-2">
+                        <span class="text-blue-400 font-medium">Services:</span>
+                        <span class="text-gray-200">{{ services | join(', ') }}</span>
+                    </div>
+
+                    <div class="flex items-start space-x-2">
+                        <span class="text-blue-400 font-medium">Files:</span>
+                        <span class="text-gray-300">{{ cost_estimate['source_files'] | length }} file(s)</span>
+                    </div>
+
+                    {% if cost_estimate.get('mode') %}
+                    <div class="flex items-start space-x-2">
+                        <span class="text-blue-400 font-medium">Mode:</span>
+                        <span class="text-gray-300">
+                            {% if cost_estimate['mode'] == 'smart' %}
+                                Smart Summary (~10% tokens, preprocessed)
+                            {% elif cost_estimate['mode'] == 'focused' %}
+                                Focused Analysis (~30% tokens)
+                            {% elif cost_estimate['mode'] == 'full' %}
+                                Full Inspection (100% tokens, complete logs)
+                            {% else %}
+                                {{ cost_estimate['mode'] }}
+                            {% endif %}
+                        </span>
+                    </div>
+                    {% endif %}
+
+                    {% if cost_estimate.get('total_size_kb') %}
+                    <div class="flex items-start space-x-2">
+                        <span class="text-blue-400 font-medium">Size:</span>
+                        <span class="text-gray-300">
+                            ~{{ "%.1f" | format(cost_estimate['total_size_kb']) }} KB
+                            {% if cost_estimate.get('mode') == 'smart' %}
+                                <span class="text-green-400">(~87% reduction applied)</span>
+                            {% endif %}
+                        </span>
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="bg-gray-800/50 rounded p-3 mb-3 text-sm border border-blue-500/30">
                     <div class="flex items-center space-x-2 mb-1">
                         {{ dollar_icon('4', 'blue-400') }}
                         <span class="text-gray-400">Estimated cost:</span>
-                        <span class="text-gray-100 font-medium">${{ "%.4f" | format(cost_estimate['estimated_cost']) }}</span>
+                        <span class="text-gray-100 font-semibold">${{ "%.4f" | format(cost_estimate['estimated_cost']) }}</span>
                         <span class="text-gray-500">(~{{ "{:,}".format(cost_estimate['estimated_tokens']) }} tokens)</span>
                     </div>
-                    <div class="flex items-center space-x-2">
-                        {{ file_icon('4', 'blue-400') }}
-                        <span class="text-gray-400">Source files:</span>
-                        <span class="text-gray-300 text-xs">{{ source_files_text }}</span>
+                    <div class="text-xs text-gray-400 mt-1">
+                        Based on Claude Sonnet 4 pricing
                     </div>
                 </div>
                 <div class="flex space-x-2">

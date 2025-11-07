@@ -62,6 +62,7 @@ class Message(Base):
     output_tokens = Column(Integer, default=0, nullable=False)  # Output/cache tokens
     log_files_included = Column(Text, nullable=True)  # JSON array as string
     cost = Column(Float, default=0.0, nullable=False)
+    analysis_metadata = Column(Text, nullable=True)  # JSON metadata about analysis performed
 
     # Relationships
     conversation = relationship("Conversation", back_populates="messages")
@@ -134,6 +135,7 @@ class MonitoredService(Base):
     name = Column(String(100), primary_key=True)
     display_name = Column(String(200), nullable=False)
     log_source = Column(String(500), nullable=False)  # 'docker:container' or 'file:/path'
+    description = Column(String(500), nullable=True)  # AI-generated or user-provided description
     enabled = Column(Boolean, default=False, nullable=False)
     created_at = Column(String, nullable=False, default=lambda: datetime.utcnow().isoformat())
     updated_at = Column(String, nullable=False, default=lambda: datetime.utcnow().isoformat(),

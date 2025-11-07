@@ -17,7 +17,7 @@ from app.models.schema import Conversation, Message
 from app.config import settings
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["api"])
+router = APIRouter(tags=["api"])  # Prefix added by main.py
 
 
 # Pydantic models for request/response validation

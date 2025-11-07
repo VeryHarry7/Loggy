@@ -5,11 +5,17 @@ Now includes intelligent preprocessing to reduce token usage by ~85%.
 """
 import os
 import re
+import logging
 from typing import List, Dict, Optional, Tuple
 from datetime import datetime, timedelta
 from collections import defaultdict
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
+from app.services.pattern_analyzer import PatternAnalyzer
+from app.services.query_analyzer import QueryAnalyzer
+from app.services.time_normalizer import TimeNormalizer
 
 
 class LogService:
@@ -238,26 +244,59 @@ class LogService:
         return None
     
     @staticmethod
-    def preprocess_logs(logs: Dict[str, str]) -> str:
+    def preprocess_logs(logs: Dict[str, str], user_query: Optional[str] = None, use_pattern_analysis: bool = True) -> str:
         """
-        Intelligent log preprocessing using pure Python.
+        Intelligent log preprocessing with advanced pattern detection and query filtering.
         Reduces 25KB of logs to ~2-3KB summary while preserving context.
-        
+
         Process:
-        1. Parse all log lines into structured data
-        2. Deduplicate identical errors (group by message)
-        3. Detect cross-service patterns (same error across multiple services)
-        4. Build intelligent summary with:
+        1. Apply query-based filtering (if query provided)
+        2. Parse all log lines into structured data
+        3. Deduplicate identical errors (group by message)
+        4. Use PatternAnalyzer for sophisticated error grouping
+        5. Detect cross-service patterns (same error across multiple services)
+        6. Build intelligent summary with:
            - Cross-service patterns (most important!)
+           - Pattern analysis with context evolution
            - Top errors by frequency
            - Recent unique errors (last 30)
            - Temporal context preserved
-        
+
+        Args:
+            logs: Dict of {filename: content}
+            user_query: Optional user query for relevance filtering
+            use_pattern_analysis: Whether to use advanced PatternAnalyzer
+
         Returns: Concise text summary (~2-3KB)
         """
         if not logs:
             return "No logs available for analysis."
-        
+
+        # Step 0: Apply query-based filtering if query provided
+        query_concepts = None
+        if user_query:
+            query_concepts = QueryAnalyzer.analyze(user_query)
+
+            # Calculate total log size
+            total_size_kb = sum(len(content) for content in logs.values()) / 1024
+
+            # Apply filtering if warranted
+            if QueryAnalyzer.should_apply_filtering(user_query, total_size_kb):
+                filtered_logs = {}
+                for filename, content in logs.items():
+                    filtered_content = QueryAnalyzer.filter_logs_by_relevance(
+                        content,
+                        query_concepts,
+                        threshold=0.1,
+                        context_lines=3
+                    )
+                    if filtered_content:
+                        filtered_logs[filename] = filtered_content
+
+                if filtered_logs:
+                    logs = filtered_logs
+                    logger.info("✓ Query-based filtering applied")
+
         # Step 1: Parse all errors from all services
         all_errors = []
         service_stats = defaultdict(lambda: {'total_errors': 0, 'error_types': set()})
@@ -312,17 +351,34 @@ class LogService:
             if len(group['examples']) < 2:
                 group['examples'].append(error['raw'])
         
-        # Step 3: Detect cross-service patterns
+        # Step 3: Use PatternAnalyzer for advanced pattern detection (if enabled)
+        pattern_analysis_summary = ""
+        if use_pattern_analysis:
+            for filename, content in logs.items():
+                service = filename.split('-')[0]
+                patterns_found, pattern_summary = PatternAnalyzer.analyze_logs(content, service)
+
+                if patterns_found:
+                    pattern_analysis_summary += f"\n## Pattern Analysis: {service}\n"
+                    pattern_analysis_summary += pattern_summary + "\n"
+
+        # Step 4: Detect cross-service patterns
         patterns = []
         for key, group in error_groups.items():
             if len(group['services']) > 1:  # Multiple services affected
                 patterns.append(group)
-        
+
         # Sort patterns by count (most frequent first)
         patterns.sort(key=lambda x: x['count'], reverse=True)
         
-        # Step 4: Build the summary
+        # Step 5: Build the summary
         summary = "=== Intelligent Log Analysis ===\n\n"
+
+        # Show query filtering info if applied
+        if query_concepts:
+            summary += "🔍 Query-Based Filtering Applied\n"
+            summary += f"   Concepts: {', '.join(list(query_concepts.primary_terms)[:5])}\n"
+            summary += f"   Filtering reduced logs by focusing on relevant sections\n\n"
         
         # Show service overview
         summary += "📊 Services Analyzed:\n"
@@ -372,11 +428,172 @@ class LogService:
                 seen_messages.add(msg_key)
                 recent_count += 1
         
+        # Add advanced pattern analysis if available
+        if pattern_analysis_summary:
+            summary += "\n" + pattern_analysis_summary
+
         summary += f"\n--- End of Analysis ---\n"
         summary += f"(Processed {len(all_errors)} errors into {len(summary)} chars)\n"
-        
+
         return summary
     
+    @staticmethod
+    def expand_context(
+        file_path: str,
+        line_number: int,
+        context_size: int = 20,
+        direction: str = "both"
+    ) -> Optional[str]:
+        """
+        Fetch additional context around a specific log line.
+
+        Args:
+            file_path: Path to log file
+            line_number: Line number to expand context around (1-indexed)
+            context_size: Number of lines to include
+            direction: "before", "after", or "both"
+
+        Returns:
+            Formatted log excerpt with line numbers or None if file not found
+        """
+        if not os.path.exists(file_path):
+            return None
+
+        try:
+            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+                lines = f.readlines()
+
+            total_lines = len(lines)
+
+            if line_number < 1 or line_number > total_lines:
+                return None
+
+            # Calculate range
+            if direction == "before":
+                start = max(1, line_number - context_size)
+                end = line_number
+            elif direction == "after":
+                start = line_number
+                end = min(total_lines, line_number + context_size)
+            else:  # both
+                start = max(1, line_number - context_size)
+                end = min(total_lines, line_number + context_size)
+
+            # Build formatted output
+            output = f"=== Context from {os.path.basename(file_path)} ===\n"
+            output += f"Lines {start}-{end} (centered on line {line_number})\n\n"
+
+            for i in range(start - 1, end):
+                line_num = i + 1
+                marker = ">>> " if line_num == line_number else "    "
+                output += f"{marker}{line_num:5d} | {lines[i].rstrip()}\n"
+
+            return output
+
+        except (IOError, OSError) as e:
+            logger.error(f"Error expanding context: {e}")
+            return None
+
+    @staticmethod
+    def display_log_excerpt(
+        file_path: str,
+        start_line: int,
+        end_line: int
+    ) -> Optional[str]:
+        """
+        Display a specific range of log lines.
+
+        Args:
+            file_path: Path to log file
+            start_line: Start line number (1-indexed)
+            end_line: End line number (1-indexed)
+
+        Returns:
+            Formatted log excerpt or None if file not found
+        """
+        if not os.path.exists(file_path):
+            return None
+
+        try:
+            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+                lines = f.readlines()
+
+            total_lines = len(lines)
+
+            if start_line < 1 or end_line > total_lines or start_line > end_line:
+                return None
+
+            # Build formatted output
+            output = f"=== Excerpt from {os.path.basename(file_path)} ===\n"
+            output += f"Lines {start_line}-{end_line}\n\n"
+
+            for i in range(start_line - 1, end_line):
+                line_num = i + 1
+                output += f"    {line_num:5d} | {lines[i].rstrip()}\n"
+
+            return output
+
+        except (IOError, OSError) as e:
+            logger.error(f"Error displaying excerpt: {e}")
+            return None
+
+    @staticmethod
+    def search_log_for_pattern(
+        file_path: str,
+        search_pattern: str,
+        context_lines: int = 3,
+        max_matches: int = 10
+    ) -> Optional[str]:
+        """
+        Search log file for a pattern and return matching sections with context.
+
+        Args:
+            file_path: Path to log file
+            search_pattern: String or regex pattern to search for
+            context_lines: Lines of context before/after match
+            max_matches: Maximum number of matches to return
+
+        Returns:
+            Formatted search results or None if file not found
+        """
+        if not os.path.exists(file_path):
+            return None
+
+        try:
+            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+                lines = f.readlines()
+
+            matches = []
+            for i, line in enumerate(lines):
+                if re.search(search_pattern, line, re.IGNORECASE):
+                    matches.append(i)
+
+            if not matches:
+                return f"No matches found for '{search_pattern}' in {os.path.basename(file_path)}"
+
+            # Build output
+            output = f"=== Search Results for '{search_pattern}' ===\n"
+            output += f"Found {len(matches)} match(es) in {os.path.basename(file_path)}\n"
+            output += f"Showing first {min(len(matches), max_matches)} match(es)\n\n"
+
+            for match_num, line_idx in enumerate(matches[:max_matches], 1):
+                line_num = line_idx + 1
+                start = max(0, line_idx - context_lines)
+                end = min(len(lines), line_idx + context_lines + 1)
+
+                output += f"--- Match {match_num} (line {line_num}) ---\n"
+                for i in range(start, end):
+                    i_num = i + 1
+                    marker = ">>> " if i == line_idx else "    "
+                    output += f"{marker}{i_num:5d} | {lines[i].rstrip()}\n"
+                output += "\n"
+
+            return output
+
+        except (IOError, OSError) as e:
+            logger.error(f"Error searching log: {e}")
+            return None
+
     @staticmethod
     def get_available_log_dates(service: str) -> List[str]:
         """
@@ -539,7 +756,8 @@ class LogService:
     def load_logs_for_message(
         user_message: str,
         max_size_kb: int = 500,
-        days_back: int = 1
+        days_back: int = 1,
+        services_override: Optional[List[str]] = None
     ) -> Tuple[Dict[str, str], List[str]]:
         """
         Load relevant logs based on user message.
@@ -552,11 +770,16 @@ class LogService:
             user_message: User's query
             max_size_kb: Maximum total log size to load (default 500KB)
             days_back: Number of days to look back (default 1 = last 24 hours)
+            services_override: Optional list of services to load (overrides keyword matching)
 
         Returns:
             (preprocessed_logs_dict, source_filenames_list)
         """
-        relevant_services = LogService.identify_relevant_services(user_message)
+        # Use override services if provided (from inference), otherwise use keyword matching
+        if services_override:
+            relevant_services = services_override
+        else:
+            relevant_services = LogService.identify_relevant_services(user_message)
 
         # If no services identified (stats question), return empty
         if not relevant_services:
@@ -610,7 +833,7 @@ class LogService:
 
         # NEW: Preprocess the raw logs into intelligent summary
         if raw_logs:
-            preprocessed = LogService.preprocess_logs(raw_logs)
+            preprocessed = LogService.preprocess_logs(raw_logs, user_query=user_message)
 
             # Return as single summary entry with clear labeling
             # Include source files in the summary header

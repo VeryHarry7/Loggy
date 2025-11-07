@@ -33,7 +33,10 @@
       "Bash(do docker exec loggy-test-volumes curl -s -w \"%{time_total}s\\n\" -o /dev/null http://localhost:5000/api/health)",
       "Bash(done)",
       "Bash(do docker exec loggy-test-volumes curl -s -w \"%{time_total}s\\n\" -o /dev/null http://localhost:5000/)",
-      "Bash(docker-compose:*)"
+      "Bash(docker-compose:*)",
+      "Bash(export:*)",
+      "Bash(/workspace/venv/bin/uvicorn:*)",
+      "Bash(comm -23:*)"
     ],
     "deny": [],
     "ask": []

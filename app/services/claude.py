@@ -88,15 +88,72 @@ Paths: /mnt/disks/UnCache/appdata/{service}/, /mnt/user/JellyfinMedia/
 Direct, technical, cost-conscious. Skip explanations, focus on solutions."""
     
     @staticmethod
-    def format_logs_for_context(logs: Dict[str, str]) -> str:
-        """Format log files into context string."""
+    def format_logs_for_context(logs: Dict[str, str], metadata: Optional[Dict] = None) -> str:
+        """
+        Format log files into context string with metadata headers.
+
+        Args:
+            logs: Dict of {filename: content}
+            metadata: Optional metadata about the analysis
+
+        Returns:
+            Formatted log context string
+        """
         if not logs:
             return "No relevant logs found for the current timeframe."
-        
-        formatted = "## Relevant Server Logs\n\n"
+
+        formatted = ""
+
+        # Add metadata header if provided
+        if metadata:
+            formatted += "=== LOG ANALYSIS CONTEXT ===\n"
+
+            # Services
+            if 'services' in metadata:
+                services_str = ', '.join(metadata['services'])
+                formatted += f"Services Loaded: {services_str}\n"
+
+            # Files analyzed
+            if 'files_analyzed' in metadata:
+                file_count = len(metadata['files_analyzed'])
+                formatted += f"Files Analyzed: {file_count} file(s)\n"
+                formatted += f"  Files: {', '.join(metadata['files_analyzed'][:5])}"
+                if file_count > 5:
+                    formatted += f" and {file_count - 5} more"
+                formatted += "\n"
+
+            # Time range
+            if 'time_range' in metadata:
+                formatted += f"Time Range: {metadata['time_range']}\n"
+
+            # Analysis mode
+            if 'mode' in metadata:
+                mode_display = {
+                    'smart': 'Smart Summary (~10% tokens)',
+                    'focused': 'Focused Analysis (~30% tokens)',
+                    'full': 'Full Inspection (100% tokens)'
+                }.get(metadata['mode'], metadata['mode'])
+                formatted += f"Analysis Mode: {mode_display}\n"
+
+            # Preprocessing info
+            if 'preprocessing_applied' in metadata:
+                if metadata['preprocessing_applied']:
+                    formatted += "Preprocessing: Applied (error extraction, deduplication, pattern detection)\n"
+                else:
+                    formatted += "Preprocessing: None (raw logs)\n"
+
+            # Inference confidence (if available)
+            if 'inference_confidence' in metadata:
+                confidence = metadata['inference_confidence']
+                formatted += f"Service Selection Confidence: {confidence:.0%}\n"
+
+            formatted += "===========================\n\n"
+
+        # Add log content
+        formatted += "## Relevant Server Logs\n\n"
         for log_file, content in logs.items():
             formatted += f"### {log_file}\n```\n{content}\n```\n\n"
-        
+
         return formatted
     
     @staticmethod
@@ -152,7 +209,8 @@ Conversation to summarize:
         self,
         messages: List[Message],
         logs: Dict[str, str],
-        summary: Optional[str] = None
+        summary: Optional[str] = None,
+        log_metadata: Optional[Dict] = None
     ) -> List[Dict[str, str]]:
         """
         Build complete context for Claude API call.
@@ -178,7 +236,7 @@ Conversation to summarize:
         
         # Add log context if available
         if logs:
-            log_context = self.format_logs_for_context(logs)
+            log_context = self.format_logs_for_context(logs, log_metadata)
             context.append({"role": "user", "content": log_context})
         
         return context
@@ -246,7 +304,8 @@ Conversation to summarize:
         messages: List[Message],
         new_message: str,
         logs: Dict[str, str],
-        summary: Optional[str] = None
+        summary: Optional[str] = None,
+        log_metadata: Optional[Dict] = None
     ) -> Tuple[str, Dict[str, float], List[str]]:
         """
         High-level chat method.
@@ -254,7 +313,7 @@ Conversation to summarize:
         Returns (response, usage_data, log_files_used).
         """
         # Build context
-        context = self.build_context(messages, logs, summary)
+        context = self.build_context(messages, logs, summary, log_metadata)
         
         # Send message
         return self.send_message(context, new_message)
