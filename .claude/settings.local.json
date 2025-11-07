@@ -36,7 +36,10 @@
       "Bash(docker-compose:*)",
       "Bash(export:*)",
       "Bash(/workspace/venv/bin/uvicorn:*)",
-      "Bash(comm -23:*)"
+      "Bash(comm -23:*)",
+      "Bash(netstat:*)",
+      "Bash(ss:*)",
+      "Bash(xargs:*)"
     ],
     "deny": [],
     "ask": []

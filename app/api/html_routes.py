@@ -293,27 +293,83 @@ async def send_message(
     Send a user message and get Claude's response
     Returns HTML for both user and assistant messages
     """
+    return await _process_message(
+        request=request,
+        conversation_id=conversation_id,
+        message=message,
+        db=db,
+        is_new_conversation=False
+    )
+
+
+@router.post("/send-message-new")
+@limiter.limit("10/minute")
+async def send_message_new(
+    request: Request,
+    message: str = Form(..., min_length=1, max_length=5000),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Create a new conversation and send the first message
+    This endpoint is used when sending a message from the homescreen
+    Delegates to send_message after creating the conversation
+    """
+    try:
+        # Create a new conversation
+        conversation = ConversationService.create_conversation(
+            db=db,
+            title="New Conversation"
+        )
+
+        logger.info(f"📝 Created new conversation {conversation.id} from homescreen message")
+
+        # Now call the regular send_message endpoint logic inline
+        # This avoids double-submit issues
+        return await _process_message(
+            request=request,
+            conversation_id=conversation.id,
+            message=message,
+            db=db,
+            is_new_conversation=True
+        )
+
+    except Exception as e:
+        logger.error(f"Error creating conversation from homescreen: {traceback.format_exc()}")
+        error_html = render_alert('error', f"Error creating conversation: {str(e)}")
+        return HTMLResponse(content=error_html, status_code=500)
+
+
+async def _process_message(
+    request: Request,
+    conversation_id: int,
+    message: str,
+    db: Session,
+    is_new_conversation: bool = False
+):
+    """
+    Shared logic for processing messages
+    Used by both send_message and send_message_new
+    """
     # Escape user input immediately to prevent XSS
     message = html.escape(message.strip())
-    
+
     request_start_time = time.time()
-    
+
     try:
         # Log start
         logger.info(f"[PERF] 📨 Starting message processing for conversation {conversation_id}")
-        
+
         # Validate conversation exists
         conversation = ConversationService.get_conversation(db, conversation_id)
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        
+
         # Update title if this is the first message
         if conversation.title == "New Conversation":
-            # Message is already escaped, safe to use
             title = message[:50] + "..." if len(message) > 50 else message
             ConversationService.update_conversation(db, conversation_id, title=title)
-        
-        # Store user message (already escaped)
+
+        # Store user message
         user_message_obj = ConversationService.add_message(
             db=db,
             conversation_id=conversation_id,
@@ -322,7 +378,7 @@ async def send_message(
             tokens_used=0,
             cost=0.0
         )
-        
+
         # Render user message HTML
         user_html = render_message(
             role="user",
@@ -337,35 +393,31 @@ async def send_message(
         configured_services = ServicesService.get_enabled(db)
         available_service_names = [s.name for s in configured_services]
 
-        # Build service descriptions dict (name -> description)
+        # Build service descriptions dict
         service_descriptions = {
             s.name: s.description
             for s in configured_services
-            if s.description  # Only include services with descriptions
+            if s.description
         }
 
-        # Fallback to common defaults if no services configured
+        # Fallback to defaults if no services configured
         if not available_service_names:
-            available_service_names = [
-                'jellyfin', 'radarr', 'sonarr', 'prowlarr',
-                'syslog', 'nginx', 'docker'
-            ]
+            available_service_names = ['jellyfin', 'radarr', 'sonarr', 'prowlarr', 'syslog', 'nginx', 'docker']
             logger.info(f"ℹ️ No services configured, using defaults: {available_service_names}")
         else:
             logger.info(f"✓ Using configured services: {available_service_names}")
 
-        # Try AI-powered inference to determine which services to load
+        # Try AI-powered inference
         inference_result = None
         try:
             logger.info("🤖 Running inference to identify relevant services...")
-            # Create inference service with user's configured services and descriptions
             inference_service = InferenceService(
                 available_services=available_service_names,
                 service_descriptions=service_descriptions
             )
             inference_result = inference_service.analyze_intent(
                 user_message=message,
-                conversation_history=messages[:-1]  # Exclude message we just added
+                conversation_history=messages[:-1]
             )
 
             logger.info(
@@ -374,9 +426,8 @@ async def send_message(
                 f"mode={inference_result.analysis_mode.value}"
             )
 
-            # Check if clarification is needed (low confidence)
+            # Check if clarification is needed
             if inference_result.needs_clarification:
-                # Show service selector with clarification question
                 selector_html = render_service_selector(
                     available_services=get_available_services(db),
                     default_selected=inference_result.services,
@@ -386,20 +437,15 @@ async def send_message(
                 )
                 return HTMLResponse(content=user_html + selector_html)
 
-            # Check for auto-escalation suggestion
+            # Check for auto-escalation
             if inference_service.should_auto_escalate(messages, inference_result.confidence):
-                logger.info("💡 Auto-escalation suggested - recommending full analysis")
-                # Add a suggestion message
-                suggestion_html = render_alert(
-                    'info',
-                    'I notice we\'ve been troubleshooting this for a while. Would you like me to perform a complete log analysis? This will provide more detailed insights but may cost more.'
-                )
-                # Still show authorization but with full mode pre-selected
+                logger.info("💡 Auto-escalation suggested")
+                suggestion_html = render_alert('info',
+                    'I notice we\'ve been troubleshooting this for a while. Would you like me to perform a complete log analysis?')
                 inference_result.analysis_mode = AnalysisMode.FULL_INSPECTION
 
         except HaikuUnavailableError as e:
-            logger.warning(f"⚠️  Inference unavailable: {e}. Falling back to manual selection.")
-            # Fall back to manual service selector
+            logger.warning(f"⚠️  Inference unavailable: {e}")
             selector_html = render_service_selector(
                 available_services=get_available_services(db),
                 default_selected=[],
@@ -409,17 +455,15 @@ async def send_message(
             )
             return HTMLResponse(content=user_html + selector_html)
 
-        # If we have inference results, estimate actual log cost
+        # Estimate log cost and request authorization if needed
         if inference_result and inference_result.services:
-            # Calculate log size for authorization
             cost_estimate = estimate_log_cost_from_inference(
                 services=inference_result.services,
                 time_range_days=inference_result.time_range_days,
                 analysis_mode=inference_result.analysis_mode
             )
 
-            # Always require authorization when accessing logs (transparency & informed consent)
-            logger.info(f"💰 Requesting authorization for log access (estimated cost: ${cost_estimate['estimated_cost']:.4f})")
+            logger.info(f"💰 Requesting authorization (estimated: ${cost_estimate['estimated_cost']:.4f})")
             auth_html = render_authorization_popup(
                 services=inference_result.services,
                 cost_estimate=cost_estimate,
@@ -427,7 +471,7 @@ async def send_message(
             )
             return HTMLResponse(content=user_html + auth_html)
 
-        # Proceed with analysis (low cost or no logs needed)
+        # Proceed with analysis
         logs = {}
         source_files = []
         analysis_metadata = {}
@@ -439,7 +483,6 @@ async def send_message(
                 services_override=inference_result.services
             )
 
-            # Store metadata for state tracking
             analysis_metadata = {
                 'files_analyzed': source_files,
                 'mode': inference_result.analysis_mode.value,
@@ -452,16 +495,16 @@ async def send_message(
         # Get conversation messages for context
         messages = ConversationService.get_messages(db, conversation_id)
 
-        # Call Claude with metadata
+        # Call Claude
         response_text, usage_data, log_files_used = claude_service.chat(
-            messages=messages[:-1],  # Exclude the message we just added
+            messages=messages[:-1],
             new_message=message,
             logs=logs,
             summary=conversation.summary,
             log_metadata=analysis_metadata
         )
 
-        # Store assistant response with analysis metadata
+        # Store assistant response
         assistant_message_obj = ConversationService.add_message(
             db=db,
             conversation_id=conversation_id,
@@ -474,7 +517,7 @@ async def send_message(
             log_files_included=log_files_used,
             analysis_metadata=analysis_metadata if analysis_metadata else None
         )
-        
+
         # Update conversation totals
         ConversationService.update_conversation(
             db,
@@ -482,7 +525,7 @@ async def send_message(
             total_tokens=conversation.total_tokens + usage_data['total_tokens'],
             total_cost=conversation.total_cost + usage_data['total_cost']
         )
-        
+
         # Render assistant message HTML
         assistant_html = render_message(
             role="assistant",
@@ -492,15 +535,35 @@ async def send_message(
             cost=assistant_message_obj.cost,
             log_files=log_files_used
         )
-        
+
         # Log completion
         total_time = time.time() - request_start_time
         logger.info(f"[PERF] ✅ Request completed in {total_time:.2f}s | Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}")
-        
+
+        # If this was from homescreen, add script to update URL and form
+        if is_new_conversation:
+            url_update_script = f"""
+            <script>
+                // Update URL to reflect new conversation
+                window.history.pushState({{}}, '', '/?conversation_id={conversation_id}');
+
+                // Update form action for future messages
+                const form = document.getElementById('message-form');
+                form.setAttribute('hx-post', '/html/send-message/{conversation_id}');
+
+                // Sync AppState
+                AppState.syncUI();
+
+                // Refresh sidebar to show new conversation
+                htmx.trigger('body', 'refreshSidebar');
+            </script>
+            """
+            return HTMLResponse(content=user_html + assistant_html + url_update_script)
+
         return HTMLResponse(content=user_html + assistant_html)
-        
+
     except Exception as e:
-        logger.error(f"Error in send_message: {traceback.format_exc()}")
+        logger.error(f"Error in _process_message: {traceback.format_exc()}")
         error_html = render_alert('error', f"Error: {str(e)}")
         return HTMLResponse(content=error_html, status_code=500)
 

@@ -18,9 +18,6 @@ services:
 
       # Exports (read-write)
       - /mnt/disks/UnCache/loggy/exports:/app/exports:rw
-
-      # Docker socket for container management (allows docker compose commands)
-      - /var/run/docker.sock:/var/run/docker.sock:rw
     
     environment:
       # Load from .env file

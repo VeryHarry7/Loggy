@@ -275,7 +275,7 @@ main() {
     echo ""
 
     # Collect logs for each enabled service
-    sqlite3 "$LOGGY_DB" "SELECT name, log_source FROM monitored_services WHERE enabled=1" 2>>"$ERROR_LOG" | \
+    # Use process substitution instead of pipe to preserve variable updates
     while IFS='|' read -r name source; do
         log_msg INFO "Processing: ${name} (source: ${source})"
 
@@ -295,7 +295,7 @@ main() {
             log_msg ERROR "  Unknown source type: ${source}"
             STATS_FAILED=$((STATS_FAILED + 1))
         fi
-    done
+    done < <(sqlite3 "$LOGGY_DB" "SELECT name, log_source FROM monitored_services WHERE enabled=1" 2>>"$ERROR_LOG")
 
     echo ""
 

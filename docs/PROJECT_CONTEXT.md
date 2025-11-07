@@ -184,3 +184,18 @@ All major features implemented and tested:
 - Test with real data
 - Document the "why"
 - Prefer simple solutions
+
+## File Organization Guidelines
+**Documentation Files**: All .md documentation files (except README.md, TODO.md, and CHANGELOG.md) should be placed in the `docs/` folder. This includes:
+- Session summaries and progress updates
+- Phase documentation and reviews
+- Architecture and implementation notes
+- Testing results and reports
+- Any temporary or work-in-progress documentation
+
+**Root Directory**: Keep minimal - only essential project files:
+- README.md (project overview)
+- TODO.md (current tasks)
+- CHANGELOG.md (version history)
+- requirements.txt (dependencies)
+- Configuration files (.env, docker-compose.yml, etc.)

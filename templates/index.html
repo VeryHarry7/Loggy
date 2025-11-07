@@ -173,9 +173,12 @@
 
                 <!-- Input Area -->
                 <div class="border-t border-gray-700 p-4 bg-gray-800">
-                    {% if conversation_id %}
                     <form id="message-form"
+                          {% if conversation_id %}
                           hx-post="/html/send-message/{{ conversation_id }}"
+                          {% else %}
+                          hx-post="/html/send-message-new"
+                          {% endif %}
                           hx-target="#messages"
                           hx-swap="beforeend"
                           hx-on::before-request="handleSendStart()"
@@ -195,11 +198,6 @@
                             Send
                         </button>
                     </form>
-                    {% else %}
-                    <div class="flex items-center justify-center text-gray-400 py-3">
-                        <p>Select a conversation from the sidebar or click "+ New Chat" to get started</p>
-                    </div>
-                    {% endif %}
                 </div>
             </main>
         </div>
@@ -515,9 +513,10 @@
             }, 100);
         }
 
-        // Observer for new messages (smart auto-scroll)
+        // Observer for new messages (auto-scroll to bottom)
         const observer = new MutationObserver(() => {
-            scrollToBottomIfNeeded();
+            // Always scroll to bottom when new messages arrive
+            forceScrollToBottom();
         });
         observer.observe(document.getElementById('messages'), {
             childList: true,
@@ -559,6 +558,22 @@
         
         // Convert timestamps on initial page load
         convertAllTimestamps();
+
+        // Auto-focus chat input when page loads (for new chats or existing conversations)
+        window.addEventListener('load', () => {
+            const messageInput = document.getElementById('message-input');
+            if (messageInput) {
+                messageInput.focus();
+            }
+        });
+
+        // Auto-focus after HTMX swaps (e.g., after creating new conversation)
+        document.addEventListener('htmx:afterSwap', (e) => {
+            const messageInput = document.getElementById('message-input');
+            if (messageInput) {
+                messageInput.focus();
+            }
+        });
     </script>
 </body>
 </html>
