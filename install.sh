@@ -26,7 +26,7 @@ print_banner() {
     echo ""
     echo -e "${BOLD}=========================================="
     echo "  Loggy Installer"
-    echo "  AI-Powered Log Analysis for Unraid"
+    echo "  Conversational Log Analysis"
     echo "==========================================${NC}"
     echo ""
 }

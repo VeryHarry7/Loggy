@@ -4,7 +4,8 @@
 
 set -euo pipefail
 
-DB="${DB:-/mnt/disks/UnCache/loggy/data/conversations.db}"
+# Set via environment variable or override when calling this script
+DB="${DB:-/var/lib/loggy/data/conversations.db}"
 
 # Colors for output
 RED='\033[0;31m'

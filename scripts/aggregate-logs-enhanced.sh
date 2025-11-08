@@ -22,8 +22,9 @@ else
 fi
 
 # Configuration
-LOGGY_DB="${LOGGY_DB:-/mnt/disks/UnCache/loggy/data/conversations.db}"
-LOG_DIR="${LOG_DIR:-/mnt/disks/UnCache/loggy/logs/aggregated}"
+# Set these via environment variables or override when calling this script
+LOGGY_DB="${LOGGY_DB:-/var/lib/loggy/data/conversations.db}"
+LOG_DIR="${LOG_DIR:-/var/lib/loggy/logs/aggregated}"
 RETENTION_DAYS="${RETENTION_DAYS:-30}"
 COLLECTION_HOURS="${COLLECTION_HOURS:-24}"  # How many hours of logs to collect
 DATE_SUFFIX=$(date -u +%Y%m%d)

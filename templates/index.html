@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Loggy - Unraid Log Chat</title>
+    <title>Loggy - Conversational Log Analysis</title>
     <script src="https://unpkg.com/htmx.org@1.9.10"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="/static/js/app-state.js"></script>
@@ -57,7 +57,7 @@
             <a href="/" class="flex items-center space-x-3 hover:opacity-80 transition-opacity cursor-pointer">
                 {{ file_icon('8', 'blue-500') }}
                 <h1 class="text-xl font-bold">Loggy</h1>
-                <span class="text-sm text-gray-400">Unraid Log Chat</span>
+                <span class="text-sm text-gray-400">Conversational Log Analysis</span>
             </a>
             <div class="flex items-center space-x-4">
                 <span class="text-sm text-gray-400" id="active-conversation-title">
@@ -146,7 +146,7 @@
                         <div id="welcome-message" class="text-center py-12">
                             <div class="flex justify-center mb-4">{{ chat_icon('16', 'blue-500') }}</div>
                             <h2 class="text-2xl font-bold text-gray-300 mb-2">Hello! I'm Loggy.</h2>
-                            <p class="text-gray-400">How can I help you with your Unraid server today?</p>
+                            <p class="text-gray-400">How can I help you with your server logs today?</p>
                         </div>
                         {% else %}
                         <!-- Loading messages... -->

@@ -1,5 +1,5 @@
 # ============================================
-# Loggy - AI-Powered Log Analysis for Unraid
+# Loggy - Conversational Log Analysis
 # Multi-stage Dockerfile for optimized builds
 # ============================================
 
@@ -39,7 +39,7 @@ ARG VCS_REF
 
 # Labels for Docker Hub metadata
 LABEL org.opencontainers.image.title="Loggy" \
-      org.opencontainers.image.description="AI-Powered Log Analysis Chat Interface for Unraid" \
+      org.opencontainers.image.description="Conversational Log Analysis - AI-powered chat interface for server logs" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
@@ -74,7 +74,7 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
 RUN git config --global user.name "Claude Code" && \
     git config --global user.email "noreply@anthropic.com"
 
-# Create non-root user (UID 99 = 'nobody' on Unraid)
+# Create non-root user (UID 99 for compatibility with common NAS systems)
 RUN groupadd -g 99 loggy 2>/dev/null || true && \
     useradd -u 99 -g 99 -m -s /bin/bash loggy 2>/dev/null || \
     (userdel $(getent passwd 99 | cut -d: -f1) 2>/dev/null && \

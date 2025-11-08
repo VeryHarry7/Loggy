@@ -40,7 +40,7 @@ class ClaudeService:
 No custom environment details configured. Visit Settings to add information about your server setup, services, and common issues to help improve response accuracy.
 """
 
-        return f"""Loggy - Unraid Log Assistant
+        return f"""Loggy - Conversational Log Analysis Assistant
 
 ## CRITICAL RULES - READ CAREFULLY
 
@@ -84,7 +84,7 @@ No custom environment details configured. Visit Settings to add information abou
 
 ## Common Fixes
 - Jellyfin transcode fail → Check: `docker exec jellyfin ls -la /dev/dri`
-- Download stall → Check: `/mnt/disks/UnCache` space, path mappings
+- Download stall → Check: disk space, path mappings
 - System issue → Check: SMART, temperature, Docker limits
 
 ## Cost Tracking

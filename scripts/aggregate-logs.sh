@@ -6,8 +6,9 @@
 set -euo pipefail
 
 # Configuration
-LOGGY_DB="${LOGGY_DB:-/mnt/disks/UnCache/loggy/data/conversations.db}"
-LOG_DIR="${LOG_DIR:-/mnt/disks/UnCache/loggy/logs/aggregated}"
+# Set these via environment variables or override when calling this script
+LOGGY_DB="${LOGGY_DB:-/var/lib/loggy/data/conversations.db}"
+LOG_DIR="${LOG_DIR:-/var/lib/loggy/logs/aggregated}"
 RETENTION_DAYS=30
 DATE_SUFFIX=$(date -u +%Y%m%d)
 ERROR_LOG="${LOG_DIR}/collection-errors-${DATE_SUFFIX}.log"
