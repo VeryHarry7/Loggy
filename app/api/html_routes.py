@@ -602,6 +602,7 @@ async def _process_message(
 async def get_conversations_list(db: Session = Depends(get_db_dependency)):
     """
     Return HTML for the conversations sidebar
+    Only shows conversations with at least one message (no empty conversations)
     """
     try:
         # Get active conversations
@@ -610,27 +611,31 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
             archived=False,
             limit=50
         )
-        
-        # Get archived conversations  
+
+        # Get archived conversations
         archived_convs, _ = ConversationService.list_conversations(
             db=db,
             archived=True,
             limit=50
         )
-        
+
         html_content = ""
-        
+
         # Active conversations section
-        if active_convs:
+        # Filter out conversations with no messages
+        active_with_messages = []
+        for conv in active_convs:
+            messages = ConversationService.get_messages(db, conv.id)
+            if len(messages) > 0:  # Only include conversations with at least one message
+                active_with_messages.append((conv, len(messages)))
+
+        if active_with_messages:
             html_content += '<div class="mb-4"><h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-2">Active</h3>'
 
             # Load conversation_item component
             conv_template = jinja_env.get_template('components/conversation_item.html')
 
-            for conv in active_convs:
-                messages = ConversationService.get_messages(db, conv.id)
-                msg_count = len(messages)
-
+            for conv, msg_count in active_with_messages:
                 # Render conversation item using component
                 html_content += conv_template.module.render(
                     conversation=conv,
@@ -639,18 +644,22 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
                 )
 
             html_content += '</div>'
-        
+
         # Archived conversations section
-        if archived_convs:
+        # Filter out conversations with no messages
+        archived_with_messages = []
+        for conv in archived_convs:
+            messages = ConversationService.get_messages(db, conv.id)
+            if len(messages) > 0:  # Only include conversations with at least one message
+                archived_with_messages.append((conv, len(messages)))
+
+        if archived_with_messages:
             html_content += '<div class="mb-4"><h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-2">📦 Archived</h3>'
 
             # Load conversation_item component (reuse from above if in same request)
             conv_template = jinja_env.get_template('components/conversation_item.html')
 
-            for conv in archived_convs:
-                messages = ConversationService.get_messages(db, conv.id)
-                msg_count = len(messages)
-
+            for conv, msg_count in archived_with_messages:
                 # Render conversation item using component
                 html_content += conv_template.module.render(
                     conversation=conv,
@@ -659,9 +668,9 @@ async def get_conversations_list(db: Session = Depends(get_db_dependency)):
                 )
 
             html_content += '</div>'
-        
+
         return HTMLResponse(content=html_content)
-        
+
     except Exception as e:
         logger.error(f"Error loading conversations list: {traceback.format_exc()}")
         return HTMLResponse(content=render_alert('error', 'Error loading conversations'), status_code=500)
