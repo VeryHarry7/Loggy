@@ -314,8 +314,7 @@
         
         // Handle message send complete
         function handleSendComplete(event) {
-            // Hide loading indicator
-            document.getElementById('loading-indicator').classList.add('hidden');
+            // Note: Loading indicator is hidden by global htmx:afterSwap listener
 
             // Re-enable send button
             const form = document.getElementById('message-form');
@@ -374,13 +373,10 @@
 
         // Handle authorization complete
         function handleAuthComplete() {
-            // Hide loading indicator
-            document.getElementById('loading-indicator').classList.add('hidden');
-
+            // Note: Loading indicator is hidden by global htmx:afterSwap listener
             // Note: Authorization popup removal is handled by HTMX out-of-band swap
-            // (see html_routes.py authorization endpoints)
 
-            // Refresh sidebar
+            // Refresh sidebar to update conversation timestamps
             htmx.trigger('body', 'refreshSidebar');
         }
 
@@ -529,6 +525,13 @@
 
         // Handle post-HTMX updates
         document.addEventListener('htmx:afterSwap', (e) => {
+            // Hide loading indicator after any swap completes
+            // This handles both message sends and authorization responses
+            const loadingIndicator = document.getElementById('loading-indicator');
+            if (loadingIndicator && !loadingIndicator.classList.contains('hidden')) {
+                loadingIndicator.classList.add('hidden');
+            }
+
             // Convert timestamps after any HTMX swap
             convertAllTimestamps();
 
