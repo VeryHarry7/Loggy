@@ -1383,7 +1383,7 @@ async def test_service_connection(
                                 {''.join(f'<li>{html.escape(f)}</li>' for f in result['log_files'][:3])}
                             </ul>
                         </div>
-                        {('<div class="mt-2 text-xs text-gray-400"><strong>Sample (first 3 lines):</strong><div class="mt-1 p-2 bg-gray-800 rounded text-xs space-y-1 w-full">' + ''.join(f'<div class="truncate w-full">{html.escape(line)}</div>' for line in result["sample_lines"][:3]) + '</div></div>') if result['sample_lines'] else ''}
+                        {('<div class="mt-2 text-xs text-gray-400 overflow-hidden"><strong>Sample (first 3 lines):</strong><div class="mt-1 p-2 bg-gray-800 rounded text-xs space-y-1">' + ''.join(f'<div class="truncate">{html.escape(line)}</div>' for line in result["sample_lines"][:3]) + '</div></div>') if result['sample_lines'] else ''}
                     </div>
                 </div>
             </div>
