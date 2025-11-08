@@ -373,15 +373,12 @@
         }
 
         // Handle authorization complete
-        function handleAuthComplete(button) {
+        function handleAuthComplete() {
             // Hide loading indicator
             document.getElementById('loading-indicator').classList.add('hidden');
 
-            // Remove the authorization popup (it's served its purpose)
-            const authPopup = button.closest('.bg-gray-700');
-            if (authPopup) {
-                authPopup.parentElement.remove();
-            }
+            // Note: Authorization popup removal is handled by HTMX out-of-band swap
+            // (see html_routes.py authorization endpoints)
 
             // Refresh sidebar
             htmx.trigger('body', 'refreshSidebar');

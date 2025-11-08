@@ -893,7 +893,7 @@ async def authorize_logs(
         # Call Claude with logs (with database session for user context)
         response_text, usage_data, log_files_used = claude_service.chat(
             db=db,
-            messages=messages,
+            messages=messages[:-1],  # Exclude the last user message (passed as new_message)
             new_message=last_user_msg.content,
             logs=logs,
             summary=conversation.summary
