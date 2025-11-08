@@ -176,7 +176,7 @@
                           hx-target="#messages"
                           hx-swap="beforeend"
                           hx-on::before-request="handleSendStart()"
-                          hx-on::after-request="handleSendComplete(event)"
+                          hx-on::after-swap="handleSendComplete(event)"
                           class="flex items-end space-x-3">
                         <textarea
                             name="message"

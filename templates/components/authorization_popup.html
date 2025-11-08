@@ -80,7 +80,7 @@
                         hx-target="#messages"
                         hx-swap="beforeend"
                         hx-on::before-request="handleAuthStart(this)"
-                        hx-on::after-request="handleAuthComplete(this)"
+                        hx-on::after-swap="handleAuthComplete(this)"
                         class="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded transition-colors">
                         {{ check_icon() }}
                         <span>Authorize & Analyze</span>
@@ -91,7 +91,7 @@
                         hx-target="#messages"
                         hx-swap="beforeend"
                         hx-on::before-request="handleAuthStart(this)"
-                        hx-on::after-request="handleAuthComplete(this)"
+                        hx-on::after-swap="handleAuthComplete(this)"
                         class="flex items-center space-x-2 bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 rounded transition-colors">
                         {{ close_icon() }}
                         <span>Cancel</span>
