@@ -5,9 +5,14 @@ Handles API calls, context building, and response generation.
 from anthropic import Anthropic
 from typing import List, Dict, Optional, Tuple
 import json
+import logging
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.schema import Message
+from app.services.settings import SettingsService
+
+logger = logging.getLogger(__name__)
 
 
 class ClaudeService:
@@ -19,10 +24,23 @@ class ClaudeService:
         self.model = settings.claude_model
         self.max_tokens = settings.max_tokens
     
-    @staticmethod
-    def build_system_prompt() -> str:
+    def build_system_prompt(self, db: Session) -> str:
         """Build the system prompt for Claude."""
-        return """Loggy - Unraid Log Assistant
+        # Get user's custom context from settings
+        user_context = SettingsService.get_user_context(db)
+
+        # Build environment section
+        if user_context:
+            # User has provided custom context - use it
+            environment_section = f"\n## Environment\n{user_context}\n"
+        else:
+            # No custom context - provide generic guidance
+            environment_section = """
+## Environment
+No custom environment details configured. Visit Settings to add information about your server setup, services, and common issues to help improve response accuracy.
+"""
+
+        return f"""Loggy - Unraid Log Assistant
 
 ## CRITICAL RULES - READ CAREFULLY
 
@@ -40,12 +58,7 @@ class ClaudeService:
    - If logs show nothing relevant, say "The logs don't show any errors related to [issue]"
    - If you need different logs, specify which service
    - If the question is about something not in the logs, state that clearly
-
-## Environment
-CPU: i5-9600 (6 threads), GPU: Arc A310 (4GB), Storage: NVMe cache + array
-Services: Jellyfin, SABnzbd, Radarr, Sonarr, Prowlarr, Jellyseerr, llama-cpp
-Paths: /mnt/disks/UnCache/appdata/{service}/, /mnt/user/JellyfinMedia/
-
+{environment_section}
 ## Clarification Strategy
 **Confidence <0.5:** Ask which service (≤15 words)
 - "It's slow" → "What's slow - playback, downloads, or server?"
@@ -207,6 +220,7 @@ Conversation to summarize:
     
     def build_context(
         self,
+        db: Session,
         messages: List[Message],
         logs: Dict[str, str],
         summary: Optional[str] = None,
@@ -217,9 +231,9 @@ Conversation to summarize:
         Implements tiered context strategy from PRD.
         """
         context = []
-        
-        # Add system prompt
-        system_prompt = self.build_system_prompt()
+
+        # Add system prompt (with user's custom environment context)
+        system_prompt = self.build_system_prompt(db)
         context.append({"role": "user", "content": system_prompt})
         
         # If we have a summary of old messages, add it
@@ -241,18 +255,40 @@ Conversation to summarize:
         
         return context
     
-    def calculate_cost(self, input_tokens: int, output_tokens: int) -> Dict[str, float]:
-        """Calculate cost for API call."""
+    def calculate_cost(
+        self,
+        input_tokens: int,
+        output_tokens: int,
+        cache_creation_input_tokens: int = 0,
+        cache_read_input_tokens: int = 0
+    ) -> Dict[str, float]:
+        """
+        Calculate cost for API call including prompt caching.
+
+        Pricing (per million tokens):
+        - Regular input: $3.00
+        - Cache creation (write): $3.75
+        - Cache read: $0.30
+        - Output: $15.00
+        """
         input_cost = (input_tokens / 1_000_000) * settings.input_token_cost
         output_cost = (output_tokens / 1_000_000) * settings.output_token_cost
-        total_cost = input_cost + output_cost
-        
+        cache_creation_cost = (cache_creation_input_tokens / 1_000_000) * 3.75
+        cache_read_cost = (cache_read_input_tokens / 1_000_000) * 0.30
+
+        total_cost = input_cost + output_cost + cache_creation_cost + cache_read_cost
+        total_tokens = input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens
+
         return {
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
-            "total_tokens": input_tokens + output_tokens,
+            "cache_creation_input_tokens": cache_creation_input_tokens,
+            "cache_read_input_tokens": cache_read_input_tokens,
+            "total_tokens": total_tokens,
             "input_cost": input_cost,
             "output_cost": output_cost,
+            "cache_creation_cost": cache_creation_cost,
+            "cache_read_cost": cache_read_cost,
             "total_cost": total_cost
         }
     
@@ -284,23 +320,38 @@ Conversation to summarize:
                 max_tokens=self.max_tokens,
                 messages=full_context
             )
-            
+
             # Extract response text
             response_text = response.content[0].text
-            
+
+            # Extract token usage (including cache tokens if present)
+            usage = response.usage
+            input_tokens = getattr(usage, 'input_tokens', 0)
+            output_tokens = getattr(usage, 'output_tokens', 0)
+            cache_creation = getattr(usage, 'cache_creation_input_tokens', 0)
+            cache_read = getattr(usage, 'cache_read_input_tokens', 0)
+
+            # Log token breakdown for debugging
+            logger.info(f"Claude API token usage: "
+                       f"input={input_tokens}, output={output_tokens}, "
+                       f"cache_creation={cache_creation}, cache_read={cache_read}")
+
             # Calculate usage and cost
             usage_data = self.calculate_cost(
-                response.usage.input_tokens,
-                response.usage.output_tokens
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_creation_input_tokens=cache_creation,
+                cache_read_input_tokens=cache_read
             )
-            
+
             return response_text, usage_data, log_files_used
-            
+
         except Exception as e:
             raise Exception(f"Claude API error: {str(e)}")
     
     def chat(
         self,
+        db: Session,
         messages: List[Message],
         new_message: str,
         logs: Dict[str, str],
@@ -312,8 +363,8 @@ Conversation to summarize:
         Builds context and sends message to Claude.
         Returns (response, usage_data, log_files_used).
         """
-        # Build context
-        context = self.build_context(messages, logs, summary, log_metadata)
-        
+        # Build context (includes user's custom environment from database)
+        context = self.build_context(db, messages, logs, summary, log_metadata)
+
         # Send message
         return self.send_message(context, new_message)

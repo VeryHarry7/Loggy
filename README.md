@@ -72,4 +72,4 @@ docker-compose logs
 - Check: https://console.anthropic.com/
 
 ## Support
-GitHub: https://github.com/loggy/unraid-log-chat
+GitHub: https://github.com/VeryHarry7/Loggy

@@ -43,9 +43,9 @@ LABEL org.opencontainers.image.title="Loggy" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.source="https://github.com/yourusername/loggy" \
+      org.opencontainers.image.source="https://github.com/VeryHarry7/Loggy" \
       org.opencontainers.image.licenses="MIT" \
-      maintainer="Your Name <your.email@example.com>"
+      maintainer="VeryHarry7 <sharp.moose0906@fastmail.com>"
 
 # Set working directory
 WORKDIR /app

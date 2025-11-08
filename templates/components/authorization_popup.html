@@ -13,7 +13,7 @@
 {# Format source files text #}
 {% set source_files_text = ', '.join(cost_estimate['source_files']) if cost_estimate['source_files'] else 'None available' %}
 
-<div class="flex justify-start mb-4">
+<div id="authorization-popup-{{ conversation_id }}" class="flex justify-start mb-4">
     <div class="bg-gray-700 border border-gray-600 rounded-lg p-4 max-w-2xl">
         <div class="flex items-start space-x-3 mb-3">
             {{ lock_icon('6', 'blue-400', 'flex-shrink-0 mt-0.5') }}
@@ -37,9 +37,9 @@
                         <span class="text-blue-400 font-medium">Mode:</span>
                         <span class="text-gray-300">
                             {% if cost_estimate['mode'] == 'smart' %}
-                                Smart Summary (~10% tokens, preprocessed)
+                                Smart Summary (~30% tokens, errors + context)
                             {% elif cost_estimate['mode'] == 'focused' %}
-                                Focused Analysis (~30% tokens)
+                                Focused Analysis (~50% tokens)
                             {% elif cost_estimate['mode'] == 'full' %}
                                 Full Inspection (100% tokens, complete logs)
                             {% else %}
@@ -51,11 +51,11 @@
 
                     {% if cost_estimate.get('total_size_kb') %}
                     <div class="flex items-start space-x-2">
-                        <span class="text-blue-400 font-medium">Size:</span>
+                        <span class="text-blue-400 font-medium">Est. Size:</span>
                         <span class="text-gray-300">
                             ~{{ "%.1f" | format(cost_estimate['total_size_kb']) }} KB
                             {% if cost_estimate.get('mode') == 'smart' %}
-                                <span class="text-green-400">(~87% reduction applied)</span>
+                                <span class="text-green-400">(preprocessed)</span>
                             {% endif %}
                         </span>
                     </div>
@@ -70,7 +70,7 @@
                         <span class="text-gray-500">(~{{ "{:,}".format(cost_estimate['estimated_tokens']) }} tokens)</span>
                     </div>
                     <div class="text-xs text-gray-400 mt-1">
-                        Based on Claude Sonnet 4 pricing
+                        Based on Claude Sonnet 4.5 pricing
                     </div>
                 </div>
                 <div class="flex space-x-2">

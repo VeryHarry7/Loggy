@@ -119,6 +119,8 @@ class ConversationService:
         tokens_used: int = 0,
         input_tokens: int = 0,
         output_tokens: int = 0,
+        cache_creation_input_tokens: int = 0,
+        cache_read_input_tokens: int = 0,
         cost: float = 0.0,
         log_files_included: Optional[List[str]] = None,
         analysis_metadata: Optional[dict] = None
@@ -134,6 +136,8 @@ class ConversationService:
             tokens_used=tokens_used,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cache_creation_input_tokens=cache_creation_input_tokens,
+            cache_read_input_tokens=cache_read_input_tokens,
             cost=cost,
             log_files_included=json.dumps(log_files_included) if log_files_included else None,
             analysis_metadata=json.dumps(analysis_metadata) if analysis_metadata else None

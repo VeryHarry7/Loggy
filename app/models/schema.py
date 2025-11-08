@@ -58,8 +58,10 @@ class Message(Base):
     content = Column(Text, nullable=False)
     timestamp = Column(String, nullable=False, default=lambda: datetime.utcnow().isoformat())
     tokens_used = Column(Integer, default=0, nullable=False)  # Total tokens (for backward compatibility)
-    input_tokens = Column(Integer, default=0, nullable=False)  # Input tokens
-    output_tokens = Column(Integer, default=0, nullable=False)  # Output/cache tokens
+    input_tokens = Column(Integer, default=0, nullable=False)  # Regular input tokens
+    output_tokens = Column(Integer, default=0, nullable=False)  # Output tokens
+    cache_creation_input_tokens = Column(Integer, default=0, nullable=False)  # Tokens written to cache
+    cache_read_input_tokens = Column(Integer, default=0, nullable=False)  # Tokens read from cache
     log_files_included = Column(Text, nullable=True)  # JSON array as string
     cost = Column(Float, default=0.0, nullable=False)
     analysis_metadata = Column(Text, nullable=True)  # JSON metadata about analysis performed
@@ -73,6 +75,8 @@ class Message(Base):
         CheckConstraint('tokens_used >= 0', name='check_message_tokens'),
         CheckConstraint('input_tokens >= 0', name='check_input_tokens'),
         CheckConstraint('output_tokens >= 0', name='check_output_tokens'),
+        CheckConstraint('cache_creation_input_tokens >= 0', name='check_cache_creation_tokens'),
+        CheckConstraint('cache_read_input_tokens >= 0', name='check_cache_read_tokens'),
         CheckConstraint('cost >= 0.0', name='check_message_cost'),
         Index('idx_messages_conversation', 'conversation_id', 'timestamp'),
         Index('idx_messages_role', 'role'),

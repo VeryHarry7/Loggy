@@ -10,7 +10,7 @@
     - log_files: List of log files included (for assistant messages, default empty)
 #}
 
-{% macro render(role, content, timestamp, tokens=0, cost=0.0, log_files=[]) %}
+{% macro render(role, content, timestamp, tokens=0, cost=0.0, log_files=[], input_tokens=0, output_tokens=0, cache_creation_tokens=0, cache_read_tokens=0) %}
 {# Format timestamp for display #}
 {% set timestamp_str = timestamp | string | replace(' ', 'T') %}
 {% if '.' in timestamp_str %}
@@ -40,7 +40,15 @@
         <div class="text-xs text-gray-400 mt-1">
             <span class="timestamp-utc" data-timestamp="{{ timestamp_str }}">{{ timestamp_str }}</span>
             <span class="mx-1">•</span>
-            <span>{{ "{:,}".format(tokens) }} tokens</span>
+            {% if cache_creation_tokens > 0 or cache_read_tokens > 0 %}
+                <span title="Token breakdown:&#10;Regular input: {{ '{:,}'.format(input_tokens) }}&#10;Output: {{ '{:,}'.format(output_tokens) }}&#10;Cache creation: {{ '{:,}'.format(cache_creation_tokens) }}&#10;Cache read: {{ '{:,}'.format(cache_read_tokens) }}">
+                    {{ "{:,}".format(tokens) }} tokens 🔄
+                </span>
+            {% else %}
+                <span title="Input: {{ '{:,}'.format(input_tokens) }}, Output: {{ '{:,}'.format(output_tokens) }}">
+                    {{ "{:,}".format(tokens) }} tokens
+                </span>
+            {% endif %}
             <span class="mx-1">•</span>
             <span>${{ "%.4f" | format(cost) }}</span>
             {% if log_files and log_files | length > 0 %}

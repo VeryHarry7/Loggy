@@ -7,18 +7,21 @@ services:
     restart: unless-stopped
     
     ports:
-      - "8181:5000"
-    
+      - "${HOST_PORT:-8181}:5000"
+
     volumes:
       # Database (read-write)
-      - /mnt/disks/UnCache/loggy/data:/app/data:rw
+      # Default: ./data (create this directory on host)
+      - ${DATA_PATH:-./data}:/app/data:rw
 
       # Logs directory (read-only for security)
-      - /mnt/disks/UnCache/loggy/logs/aggregated:/app/logs:ro
+      # Default: ./logs/aggregated (your log aggregation output directory)
+      - ${LOGS_PATH:-./logs/aggregated}:/app/logs:ro
 
       # Exports (read-write)
-      - /mnt/disks/UnCache/loggy/exports:/app/exports:rw
-    
+      # Default: ./exports (conversation exports will be saved here)
+      - ${EXPORTS_PATH:-./exports}:/app/exports:rw
+
     environment:
       # Load from .env file
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
@@ -29,7 +32,7 @@ services:
       - EXPORTS_PATH=/app/exports
 
       # Server configuration
-      - TZ=America/Los_Angeles
+      - TZ=${TZ:-UTC}
     
     env_file:
       - .env

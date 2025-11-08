@@ -24,6 +24,7 @@ from app.services.settings import SettingsService
 from app.services.inference import InferenceService, HaikuUnavailableError, AnalysisMode
 from app.exceptions import NotFoundError, ValidationError, DatabaseError
 from app.logging_config import DatabaseOperationLogger
+from app.utils.cost_estimation import estimate_cost_from_tokens, estimate_tokens_from_kb
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -75,7 +76,18 @@ async def generate_service_description_background(service_name: str, display_nam
     except Exception as e:
         logger.error(f"Error in background description generation for '{service_name}': {e}")
 
-def render_message(role: str, content: str, timestamp: str, tokens: int = 0, cost: float = 0.0, log_files: list = None) -> str:
+def render_message(
+    role: str,
+    content: str,
+    timestamp: str,
+    tokens: int = 0,
+    cost: float = 0.0,
+    log_files: list = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    cache_read_tokens: int = 0
+) -> str:
     """
     Render a single message using the message component macro
 
@@ -86,6 +98,10 @@ def render_message(role: str, content: str, timestamp: str, tokens: int = 0, cos
         tokens: Token count (for assistant messages)
         cost: Cost in USD (for assistant messages)
         log_files: List of log files included (for assistant messages)
+        input_tokens: Regular input tokens
+        output_tokens: Output tokens
+        cache_creation_tokens: Tokens written to cache
+        cache_read_tokens: Tokens read from cache
     """
     # Load the message component template
     template = jinja_env.get_template('components/message.html')
@@ -97,7 +113,11 @@ def render_message(role: str, content: str, timestamp: str, tokens: int = 0, cos
         timestamp=timestamp,
         tokens=tokens,
         cost=cost,
-        log_files=log_files or []
+        log_files=log_files or [],
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        cache_read_tokens=cache_read_tokens
     )
 
 
@@ -256,20 +276,23 @@ def estimate_log_cost_from_inference(
                 source_files.append(f"{service}-{date}.log")
 
     # Apply preprocessing multiplier
+    # NOTE: These multipliers are more conservative than advertised because:
+    # 1. Pattern analyzer adds formatting and metadata
+    # 2. Query analyzer expands search terms
+    # 3. Error extraction still includes context around errors
     if analysis_mode == AnalysisMode.SMART_SUMMARY:
-        total_size_kb *= 0.1  # 90% reduction
+        # Extracts errors + context, adds formatting
+        # Real-world: ~70% reduction, not 90%
+        total_size_kb *= 0.3
     elif analysis_mode == AnalysisMode.FOCUSED:
-        total_size_kb *= 0.3  # 70% reduction
+        # Focused search with pattern matching
+        # Real-world: ~50% reduction, not 70%
+        total_size_kb *= 0.5
     # FULL_INSPECTION: no reduction
 
-    # Estimate tokens (rough: 1KB ≈ 3 tokens)
-    estimated_tokens = int(total_size_kb * 3)
-
-    # Estimate cost (Sonnet pricing: $3/M input + $15/M output)
-    # Assume 80% input, 20% output for rough estimate
-    input_cost = (estimated_tokens * 0.8 / 1_000_000) * 3.0
-    output_cost = (estimated_tokens * 0.2 / 1_000_000) * 15.0
-    estimated_cost = input_cost + output_cost
+    # Estimate tokens and cost using shared utilities
+    estimated_tokens = estimate_tokens_from_kb(total_size_kb)
+    estimated_cost = estimate_cost_from_tokens(estimated_tokens)
 
     return {
         'estimated_cost': estimated_cost,
@@ -495,8 +518,9 @@ async def _process_message(
         # Get conversation messages for context
         messages = ConversationService.get_messages(db, conversation_id)
 
-        # Call Claude
+        # Call Claude (with database session for user context)
         response_text, usage_data, log_files_used = claude_service.chat(
+            db=db,
             messages=messages[:-1],
             new_message=message,
             logs=logs,
@@ -513,6 +537,8 @@ async def _process_message(
             tokens_used=usage_data['total_tokens'],
             input_tokens=usage_data['input_tokens'],
             output_tokens=usage_data['output_tokens'],
+            cache_creation_input_tokens=usage_data.get('cache_creation_input_tokens', 0),
+            cache_read_input_tokens=usage_data.get('cache_read_input_tokens', 0),
             cost=usage_data['total_cost'],
             log_files_included=log_files_used,
             analysis_metadata=analysis_metadata if analysis_metadata else None
@@ -533,7 +559,11 @@ async def _process_message(
             timestamp=assistant_message_obj.timestamp,
             tokens=assistant_message_obj.tokens_used,
             cost=assistant_message_obj.cost,
-            log_files=log_files_used
+            log_files=log_files_used,
+            input_tokens=assistant_message_obj.input_tokens,
+            output_tokens=assistant_message_obj.output_tokens,
+            cache_creation_tokens=assistant_message_obj.cache_creation_input_tokens,
+            cache_read_tokens=assistant_message_obj.cache_read_input_tokens
         )
 
         # Log completion
@@ -667,7 +697,11 @@ async def load_conversation(conversation_id: int = Path(..., ge=1), db: Session 
             timestamp=msg.timestamp,
             tokens=msg.tokens_used,
             cost=msg.cost,
-            log_files=log_files
+            log_files=log_files,
+            input_tokens=msg.input_tokens,
+            output_tokens=msg.output_tokens,
+            cache_creation_tokens=msg.cache_creation_input_tokens,
+            cache_read_tokens=msg.cache_read_input_tokens
         )
 
     return HTMLResponse(content=html if html else '<div class="text-gray-400 text-center py-8">No messages yet</div>')
@@ -835,8 +869,9 @@ async def authorize_logs(
         days_back = LogService.extract_time_range(last_user_msg.content)
         logs, source_files = LogService.load_logs_for_message(last_user_msg.content, days_back=days_back)
 
-        # Call Claude with logs
+        # Call Claude with logs (with database session for user context)
         response_text, usage_data, log_files_used = claude_service.chat(
+            db=db,
             messages=messages,
             new_message=last_user_msg.content,
             logs=logs,
@@ -852,6 +887,8 @@ async def authorize_logs(
             tokens_used=usage_data['total_tokens'],
             input_tokens=usage_data['input_tokens'],
             output_tokens=usage_data['output_tokens'],
+            cache_creation_input_tokens=usage_data.get('cache_creation_input_tokens', 0),
+            cache_read_input_tokens=usage_data.get('cache_read_input_tokens', 0),
             cost=usage_data['total_cost'],
             log_files_included=log_files_used
         )
@@ -871,14 +908,21 @@ async def authorize_logs(
             timestamp=assistant_message_obj.timestamp,
             tokens=assistant_message_obj.tokens_used,
             cost=assistant_message_obj.cost,
-            log_files=log_files_used
+            log_files=log_files_used,
+            input_tokens=assistant_message_obj.input_tokens,
+            output_tokens=assistant_message_obj.output_tokens,
+            cache_creation_tokens=assistant_message_obj.cache_creation_input_tokens,
+            cache_read_tokens=assistant_message_obj.cache_read_input_tokens
         )
 
         # Log completion
         total_time = time.time() - request_start_time
         logger.info(f"[PERF] ✅ Authorized log analysis completed in {total_time:.2f}s | Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}")
 
-        return HTMLResponse(content=assistant_html)
+        # Remove authorization popup with out-of-band swap
+        popup_removal = f'<div id="authorization-popup-{conversation_id}" hx-swap-oob="true"></div>'
+
+        return HTMLResponse(content=assistant_html + popup_removal)
 
     except Exception as e:
         logger.error(f"Error in authorize_logs: {traceback.format_exc()}")
@@ -916,6 +960,7 @@ async def cancel_logs(
         message_with_context = f"[SYSTEM NOTE: The user declined to authorize log access for this request.]\n\nUser's question: {last_user_msg.content}"
 
         response_text, usage_data, log_files_used = claude_service.chat(
+            db=db,
             messages=messages,
             new_message=message_with_context,
             logs={},  # No logs
@@ -931,6 +976,8 @@ async def cancel_logs(
             tokens_used=usage_data['total_tokens'],
             input_tokens=usage_data['input_tokens'],
             output_tokens=usage_data['output_tokens'],
+            cache_creation_input_tokens=usage_data.get('cache_creation_input_tokens', 0),
+            cache_read_input_tokens=usage_data.get('cache_read_input_tokens', 0),
             cost=usage_data['total_cost'],
             log_files_included=[]
         )
@@ -950,12 +997,21 @@ async def cancel_logs(
             timestamp=assistant_message_obj.timestamp,
             tokens=assistant_message_obj.tokens_used,
             cost=assistant_message_obj.cost,
-            log_files=[]
+            log_files=[],
+            input_tokens=assistant_message_obj.input_tokens,
+            output_tokens=assistant_message_obj.output_tokens,
+            cache_creation_tokens=assistant_message_obj.cache_creation_input_tokens,
+            cache_read_tokens=assistant_message_obj.cache_read_input_tokens
         )
 
         logger.info(f"[INFO] User cancelled log access for conversation {conversation_id}")
 
-        return HTMLResponse(content=assistant_html)
+        # Remove authorization popup/selector with out-of-band swap
+        # Try to remove both since we don't know which one the user saw
+        popup_removal = f'<div id="authorization-popup-{conversation_id}" hx-swap-oob="true"></div>'
+        selector_removal = f'<div id="service-selector-{conversation_id}" hx-swap-oob="true"></div>'
+
+        return HTMLResponse(content=assistant_html + popup_removal + selector_removal)
 
     except Exception as e:
         logger.error(f"Error in cancel_logs: {traceback.format_exc()}")
@@ -1038,8 +1094,9 @@ async def analyze_with_selection(
             'preprocessing_applied': mode != AnalysisMode.FULL_INSPECTION
         }
 
-        # Call Claude with metadata
+        # Call Claude with metadata (with database session for user context)
         response_text, usage_data, log_files_used = claude_service.chat(
+            db=db,
             messages=messages,
             new_message=user_message,
             logs=logs,
@@ -1056,6 +1113,8 @@ async def analyze_with_selection(
             tokens_used=usage_data['total_tokens'],
             input_tokens=usage_data['input_tokens'],
             output_tokens=usage_data['output_tokens'],
+            cache_creation_input_tokens=usage_data.get('cache_creation_input_tokens', 0),
+            cache_read_input_tokens=usage_data.get('cache_read_input_tokens', 0),
             cost=usage_data['total_cost'],
             log_files_included=log_files_used,
             analysis_metadata=analysis_metadata
@@ -1076,7 +1135,11 @@ async def analyze_with_selection(
             timestamp=assistant_message_obj.timestamp,
             tokens=assistant_message_obj.tokens_used,
             cost=assistant_message_obj.cost,
-            log_files=log_files_used
+            log_files=log_files_used,
+            input_tokens=assistant_message_obj.input_tokens,
+            output_tokens=assistant_message_obj.output_tokens,
+            cache_creation_tokens=assistant_message_obj.cache_creation_input_tokens,
+            cache_read_tokens=assistant_message_obj.cache_read_input_tokens
         )
 
         # Log completion
@@ -1086,7 +1149,10 @@ async def analyze_with_selection(
             f"Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}"
         )
 
-        return HTMLResponse(content=assistant_html)
+        # Remove service selector with out-of-band swap
+        selector_removal = f'<div id="service-selector-{conversation_id}" hx-swap-oob="true"></div>'
+
+        return HTMLResponse(content=assistant_html + selector_removal)
 
     except Exception as e:
         logger.error(f"Error in analyze_with_selection: {traceback.format_exc()}")

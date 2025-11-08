@@ -2,11 +2,24 @@
 """
 Cost analysis script for Loggy application.
 Queries the SQLite database to extract real usage metrics.
+Includes cost verification to compare estimates vs actuals.
 """
 import sqlite3
 import json
+import os
+import sys
 from datetime import datetime
 from pathlib import Path
+
+# Add app directory to path to import shared utilities
+sys.path.insert(0, '/workspace')
+from app.utils.cost_estimation import (
+    KB_TO_TOKENS_RATIO,
+    INPUT_TOKEN_COST_PER_MILLION,
+    OUTPUT_TOKEN_COST_PER_MILLION,
+    INPUT_OUTPUT_SPLIT,
+    estimate_cost_from_tokens
+)
 
 # Database path
 DB_PATH = "/workspace/data/conversations.db"
@@ -144,6 +157,104 @@ def analyze_costs():
             'estimated_monthly_cost': last_30_days['cost_last_30_days']
         }
 
+    # 10. Cost verification - Compare estimates vs actuals
+    cursor.execute("""
+        SELECT
+            m.id,
+            m.conversation_id,
+            m.role,
+            m.input_tokens,
+            m.output_tokens,
+            m.cache_creation_input_tokens,
+            m.cache_read_input_tokens,
+            m.tokens_used,
+            m.cost,
+            m.log_files_included,
+            m.analysis_metadata
+        FROM messages m
+        WHERE m.cost > 0
+        AND m.log_files_included IS NOT NULL
+        AND m.log_files_included != '[]'
+        ORDER BY m.id
+    """)
+
+    verification_data = []
+    total_estimated_cost = 0
+    total_actual_cost = 0
+    total_messages = 0
+
+    for row in cursor.fetchall():
+        row_dict = dict(row)
+
+        # Parse log files
+        try:
+            log_files = json.loads(row_dict['log_files_included'])
+            if not log_files:
+                continue
+
+            # Get all token types
+            total_tokens = row_dict['tokens_used']
+            input_tok = row_dict['input_tokens']
+            output_tok = row_dict['output_tokens']
+            cache_creation = row_dict['cache_creation_input_tokens']
+            cache_read = row_dict['cache_read_input_tokens']
+
+            # Calculate what the estimate would have been (without cache knowledge)
+            estimated_cost = estimate_cost_from_tokens(total_tokens)
+
+            # Actual cost from API (including cache pricing)
+            actual_cost = row_dict['cost']
+
+            # Calculate actual cost breakdown with proper cache pricing
+            actual_cost_calculated = (
+                (input_tok / 1_000_000 * INPUT_TOKEN_COST_PER_MILLION) +
+                (output_tok / 1_000_000 * OUTPUT_TOKEN_COST_PER_MILLION) +
+                (cache_creation / 1_000_000 * 3.75) +
+                (cache_read / 1_000_000 * 0.30)
+            )
+
+            # Calculate error
+            error = actual_cost - estimated_cost
+            error_pct = (error / actual_cost * 100) if actual_cost > 0 else 0
+
+            verification_data.append({
+                'message_id': row_dict['id'],
+                'conversation_id': row_dict['conversation_id'],
+                'tokens_used': total_tokens,
+                'input_tokens': input_tok,
+                'output_tokens': output_tok,
+                'cache_creation_tokens': cache_creation,
+                'cache_read_tokens': cache_read,
+                'estimated_cost': round(estimated_cost, 6),
+                'actual_cost': round(actual_cost, 6),
+                'actual_cost_calculated': round(actual_cost_calculated, 6),
+                'error': round(error, 6),
+                'error_pct': round(error_pct, 2),
+                'log_files_count': len(log_files)
+            })
+
+            total_estimated_cost += estimated_cost
+            total_actual_cost += actual_cost
+            total_messages += 1
+
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+
+    # Calculate overall accuracy
+    if total_messages > 0:
+        avg_error = (total_actual_cost - total_estimated_cost) / total_messages
+        avg_error_pct = ((total_actual_cost - total_estimated_cost) / total_actual_cost * 100) if total_actual_cost > 0 else 0
+
+        results['cost_verification'] = {
+            'messages_analyzed': total_messages,
+            'total_estimated_cost': round(total_estimated_cost, 6),
+            'total_actual_cost': round(total_actual_cost, 6),
+            'total_error': round(total_actual_cost - total_estimated_cost, 6),
+            'avg_error_per_message': round(avg_error, 6),
+            'avg_error_pct': round(avg_error_pct, 2),
+            'details': verification_data[:20]  # Show first 20 for report
+        }
+
     conn.close()
 
     return results
@@ -223,6 +334,36 @@ def print_report(results):
     for day in results.get('recent_activity', [])[:10]:  # Show last 10 days
         cost_display = f"${day['daily_cost']:.6f}" if day['daily_cost'] else "$0"
         print(f"{day['date']}: {day['conversations_created']} conversations | {cost_display}")
+
+    # Cost Verification
+    if 'cost_verification' in results:
+        print("\n✅ COST VERIFICATION - Estimates vs Actuals")
+        print("-" * 70)
+        verify = results['cost_verification']
+        print(f"Messages Analyzed: {verify['messages_analyzed']}")
+        print(f"Total Estimated Cost: ${verify['total_estimated_cost']:.6f}")
+        print(f"Total Actual Cost: ${verify['total_actual_cost']:.6f}")
+        print(f"Total Error: ${verify['total_error']:.6f}")
+        print(f"Average Error: ${verify['avg_error_per_message']:.6f} per message")
+        print(f"Average Error %: {verify['avg_error_pct']:.2f}%")
+
+        if verify['details']:
+            print("\n📊 Sample Messages (First 10):")
+            for i, detail in enumerate(verify['details'][:10], 1):
+                print(f"\n  {i}. Message #{detail['message_id']} (Conv #{detail['conversation_id']})")
+                print(f"     Total Tokens: {detail['tokens_used']:,}")
+                print(f"     Token Breakdown:")
+                print(f"       - Input (regular): {detail['input_tokens']:,} @ $3/M")
+                print(f"       - Output: {detail['output_tokens']:,} @ $15/M")
+                print(f"       - Cache Creation: {detail['cache_creation_tokens']:,} @ $3.75/M")
+                print(f"       - Cache Read: {detail['cache_read_tokens']:,} @ $0.30/M")
+                print(f"     Cost Analysis:")
+                print(f"       - Estimated (no cache): ${detail['estimated_cost']:.6f}")
+                print(f"       - Actual (with cache): ${detail['actual_cost']:.6f}")
+                print(f"       - Error: ${detail['error']:.6f} ({detail['error_pct']:+.2f}%)")
+                if detail['cache_read_tokens'] > 0 or detail['cache_creation_tokens'] > 0:
+                    cache_savings = detail['estimated_cost'] - detail['actual_cost']
+                    print(f"       - Cache Savings: ${cache_savings:.6f}")
 
     print("\n" + "="*70)
     print("END OF REPORT")

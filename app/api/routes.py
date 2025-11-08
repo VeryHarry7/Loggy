@@ -121,9 +121,10 @@ def create_conversation(
         days_back = LogService.extract_time_range(request.initial_message)
         logs, source_files = log_service.load_logs_for_message(request.initial_message, days_back=days_back)
 
-        # Get Claude response
+        # Get Claude response (with database session for user context)
         claude_service = ClaudeService()
         response_text, usage_data, log_files = claude_service.chat(
+            db=db,
             messages=[],  # First message, no history
             new_message=request.initial_message,
             logs=logs
@@ -254,9 +255,10 @@ def send_message(
             else:
                 summary = conversation.summary
         
-        # Get Claude response
+        # Get Claude response (with database session for user context)
         claude_service = ClaudeService()
         response_text, usage_data, log_files = claude_service.chat(
+            db=db,
             messages=all_messages,
             new_message=request.content,
             logs=logs,

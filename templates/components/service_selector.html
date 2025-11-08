@@ -12,7 +12,7 @@
 {% from 'components/icons.html' import settings_icon, clock_icon, chart_icon, check_icon, close_icon %}
 
 {% macro render(available_services, default_selected, conversation_id, user_message, clarification=None) %}
-<div class="flex justify-start mb-4">
+<div id="service-selector-{{ conversation_id }}" class="flex justify-start mb-4">
     <div class="bg-gray-700 border border-gray-600 rounded-lg p-4 max-w-3xl w-full">
         <div class="flex items-start space-x-3 mb-4">
             {{ settings_icon('6', 'blue-400', 'flex-shrink-0 mt-0.5') }}
@@ -84,8 +84,8 @@
                         name="analysis_mode"
                         class="w-full bg-gray-800 border border-gray-600 text-gray-200 text-sm rounded p-2 focus:ring-blue-500 focus:border-blue-500"
                     >
-                        <option value="smart" selected>Smart Summary (~10% tokens, preprocessed)</option>
-                        <option value="focused">Focused Analysis (~30% tokens)</option>
+                        <option value="smart" selected>Smart Summary (~30% tokens, errors + context)</option>
+                        <option value="focused">Focused Analysis (~50% tokens)</option>
                         <option value="full">Full Inspection (100% tokens, complete logs)</option>
                     </select>
                 </div>
@@ -159,13 +159,18 @@
                         const avgLogSizePerDay = 50;  // KB per service per day
                         const totalSize = selectedServices.length * timeRange * avgLogSizePerDay;
 
+                        // Use realistic multipliers that account for pattern analyzer overhead
                         let preprocessMultiplier = 1.0;
-                        if (analysisMode === 'smart') preprocessMultiplier = 0.1;
-                        else if (analysisMode === 'focused') preprocessMultiplier = 0.3;
+                        if (analysisMode === 'smart') preprocessMultiplier = 0.3;  // 70% reduction (not 90%)
+                        else if (analysisMode === 'focused') preprocessMultiplier = 0.5;  // 50% reduction (not 70%)
+
+                        // Estimation constants (matching backend: app/utils/cost_estimation.py)
+                        const KB_TO_TOKENS = 3;  // 1KB ≈ 3 tokens
+                        const BLENDED_COST_PER_MILLION = 5.4;  // $5.40/M (80% input @ $3 + 20% output @ $15)
 
                         const estimatedSize = Math.round(totalSize * preprocessMultiplier);
-                        const estimatedTokens = Math.round(estimatedSize * 3);  // Rough: 1KB ≈ 3 tokens
-                        const estimatedCost = (estimatedTokens / 1000) * 0.015;  // Sonnet pricing
+                        const estimatedTokens = Math.round(estimatedSize * KB_TO_TOKENS);
+                        const estimatedCost = (estimatedTokens / 1_000_000) * BLENDED_COST_PER_MILLION;
 
                         document.getElementById('cost-estimate-display').innerHTML = `
                             <div class="text-gray-300 text-xs space-y-1">

@@ -17,10 +17,7 @@ class Settings(BaseSettings):
     database_path: str = "/app/data/conversations.db"
     logs_aggregated_path: str = "/app/logs"
     exports_path: str = "/app/exports"
-    
-    # Legacy loggy_root for backward compatibility (unused in Docker)
-    loggy_root: str = "/mnt/disks/UnCache/loggy"
-    
+
     # Database Configuration
     database_max_size_gb: float = 1.0
     min_retention_days: int = 90

@@ -164,12 +164,12 @@ download_loggy() {
             print_info "Repository already exists, pulling latest changes..."
             git pull
         else
-            git clone https://github.com/yourusername/loggy.git .
+            git clone https://github.com/VeryHarry7/Loggy.git .
         fi
     else
         # Download release archive
         print_info "Downloading release archive..."
-        curl -L https://github.com/yourusername/loggy/archive/refs/heads/master.zip -o loggy.zip
+        curl -L https://github.com/VeryHarry7/Loggy/archive/refs/heads/master.zip -o loggy.zip
         unzip -o loggy.zip
         mv loggy-master/* .
         rm -rf loggy-master loggy.zip
@@ -311,7 +311,7 @@ print_completion() {
     echo "  Docs:     $INSTALL_DIR/docs/"
     echo ""
     echo "Support:"
-    echo "  GitHub Issues: https://github.com/yourusername/loggy/issues"
+    echo "  GitHub Issues: https://github.com/VeryHarry7/Loggy/issues"
     echo ""
 }
 

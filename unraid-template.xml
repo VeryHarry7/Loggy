@@ -7,8 +7,8 @@
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/yourusername/loggy/issues</Support>
-  <Project>https://github.com/yourusername/loggy</Project>
+  <Support>https://github.com/VeryHarry7/Loggy/issues</Support>
+  <Project>https://github.com/VeryHarry7/Loggy</Project>
   <Overview>
     AI-Powered Log Analysis Chat Interface for Unraid
 
@@ -38,7 +38,7 @@
   <Category>Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8181]</WebUI>
   <TemplateURL/>
-  <Icon>https://raw.githubusercontent.com/yourusername/loggy/master/icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/VeryHarry7/Loggy/master/icon.png</Icon>
   <ExtraParams>--health-cmd="curl -f http://localhost:5000/api/health || exit 1" --health-interval=30s --health-timeout=3s --health-retries=3</ExtraParams>
   <PostArgs/>
   <CPUset/>

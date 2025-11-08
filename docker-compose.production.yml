@@ -33,11 +33,6 @@ services:
       # Conversation exports will be saved here
       - ${EXPORTS_PATH:-./exports}:/app/exports:rw
 
-      # Docker socket (optional - for container management features)
-      # Only needed if you want Loggy to monitor/manage Docker containers
-      # Comment out if not needed
-      - /var/run/docker.sock:/var/run/docker.sock:rw
-
     environment:
       # Required: Anthropic API Key for Claude
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
