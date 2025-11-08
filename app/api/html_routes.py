@@ -1369,7 +1369,7 @@ async def test_service_connection(
         result = ServicesService.test_log_connection(db, name)
 
         if result['success']:
-            html = f'''
+            response_html = f'''
             <div class="mt-3 p-3 bg-green-900 bg-opacity-20 border border-green-700 rounded-lg">
                 <div class="flex items-start space-x-2">
                     <svg class="w-5 h-5 text-green-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1389,7 +1389,7 @@ async def test_service_connection(
             </div>
             '''
         else:
-            html = f'''
+            response_html = f'''
             <div class="mt-3 p-3 bg-red-900 bg-opacity-20 border border-red-700 rounded-lg">
                 <div class="flex items-start space-x-2">
                     <svg class="w-5 h-5 text-red-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1405,7 +1405,7 @@ async def test_service_connection(
             </div>
             '''
 
-        return HTMLResponse(content=html)
+        return HTMLResponse(content=response_html)
 
     except NotFoundError:
         raise  # Let error handler format it
