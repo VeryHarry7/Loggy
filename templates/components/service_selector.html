@@ -165,8 +165,8 @@
                         else if (analysisMode === 'focused') preprocessMultiplier = 0.5;  // 50% reduction (not 70%)
 
                         // Estimation constants (matching backend: app/utils/cost_estimation.py)
-                        const KB_TO_TOKENS = 3;  // 1KB ≈ 3 tokens
-                        const BLENDED_COST_PER_MILLION = 5.4;  // $5.40/M (80% input @ $3 + 20% output @ $15)
+                        const KB_TO_TOKENS = 48;  // Real-world average from log file analysis
+                        const BLENDED_COST_PER_MILLION = 3.6;  // $3.60/M (95% input @ $3 + 5% output @ $15)
 
                         const estimatedSize = Math.round(totalSize * preprocessMultiplier);
                         const estimatedTokens = Math.round(estimatedSize * KB_TO_TOKENS);

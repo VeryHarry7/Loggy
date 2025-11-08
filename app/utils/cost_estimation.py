@@ -14,11 +14,14 @@ INPUT_TOKEN_COST_PER_MILLION = settings.input_token_cost  # $3 per million input
 OUTPUT_TOKEN_COST_PER_MILLION = settings.output_token_cost  # $15 per million output tokens
 
 # Estimation constants
-KB_TO_TOKENS_RATIO = 3  # Rough approximation: 1KB ≈ 3 tokens
-INPUT_OUTPUT_SPLIT = 0.8  # Assume 80% input, 20% output for estimates
+# Based on actual data analysis (see analyze_token_estimates.py):
+# - Real logs average 48 tokens/KB (not 3)
+# - Log analysis is 95% input tokens, 5% output tokens (not 80/20)
+KB_TO_TOKENS_RATIO = 48  # Real-world average from log file analysis
+INPUT_OUTPUT_SPLIT = 0.95  # 95% input, 5% output for log analysis
 
-# Blended rate combining input and output costs with 80/20 split
-# (0.8 * $3/M) + (0.2 * $15/M) = $2.4/M + $3/M = $5.4/M
+# Blended rate combining input and output costs with 95/5 split
+# (0.95 * $3/M) + (0.05 * $15/M) = $2.85/M + $0.75/M = $3.60/M
 BLENDED_COST_PER_MILLION = (
     (INPUT_OUTPUT_SPLIT * INPUT_TOKEN_COST_PER_MILLION) +
     ((1 - INPUT_OUTPUT_SPLIT) * OUTPUT_TOKEN_COST_PER_MILLION)

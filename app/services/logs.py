@@ -371,50 +371,48 @@ class LogService:
         # Sort patterns by count (most frequent first)
         patterns.sort(key=lambda x: x['count'], reverse=True)
         
-        # Step 5: Build the summary
-        summary = "=== Intelligent Log Analysis ===\n\n"
+        # Step 5: Build the summary (minimal format for Claude)
+        summary = "LOG ANALYSIS\n\n"
 
         # Show query filtering info if applied
         if query_concepts:
-            summary += "🔍 Query-Based Filtering Applied\n"
-            summary += f"   Concepts: {', '.join(list(query_concepts.primary_terms)[:5])}\n"
-            summary += f"   Filtering reduced logs by focusing on relevant sections\n\n"
-        
+            summary += "Query filtering applied\n"
+            summary += f"Concepts: {', '.join(list(query_concepts.primary_terms)[:5])}\n\n"
+
         # Show service overview
-        summary += "📊 Services Analyzed:\n"
+        summary += "Services analyzed:\n"
         for service, stats in service_stats.items():
-            summary += f"  • {service}: {stats['total_errors']} errors\n"
-        summary += f"\nTotal errors found: {len(all_errors)}\n"
-        summary += f"Unique error types: {len(error_groups)}\n\n"
-        
+            summary += f"  {service}: {stats['total_errors']} errors\n"
+        summary += f"\nTotal errors: {len(all_errors)}\n"
+        summary += f"Unique types: {len(error_groups)}\n\n"
+
         # Show cross-service patterns (MOST IMPORTANT!)
         if patterns:
-            summary += "🔴 CROSS-SERVICE PATTERNS (likely related issues):\n\n"
+            summary += "CROSS-SERVICE PATTERNS:\n\n"
             for i, pattern in enumerate(patterns[:5], 1):  # Top 5 patterns
                 summary += f"{i}. {pattern['message'][:120]}\n"
-                summary += f"   Occurrences: {pattern['count']}x across {len(pattern['services'])} services\n"
-                summary += f"   Services: {', '.join(sorted(pattern['services']))}\n"
-                summary += f"   Time range: {pattern['first_seen'].strftime('%H:%M:%S')} → {pattern['last_seen'].strftime('%H:%M:%S')}\n"
-                
+                summary += f"   {pattern['count']}x across {len(pattern['services'])} services: {', '.join(sorted(pattern['services']))}\n"
+                summary += f"   {pattern['first_seen'].strftime('%H:%M:%S')}-{pattern['last_seen'].strftime('%H:%M:%S')}\n"
+
                 # Show one example line
                 if pattern['examples']:
                     summary += f"   Example: {pattern['examples'][0][:100]}...\n"
                 summary += "\n"
-        
+
         # Show top errors by frequency (single-service errors)
         single_service_errors = [g for g in error_groups.values() if len(g['services']) == 1]
         single_service_errors.sort(key=lambda x: x['count'], reverse=True)
-        
+
         if single_service_errors:
-            summary += "📈 TOP ERRORS BY FREQUENCY:\n\n"
+            summary += "TOP ERRORS:\n\n"
             for i, group in enumerate(single_service_errors[:10], 1):  # Top 10
                 service = list(group['services'])[0]
                 summary += f"{i}. [{service}] {group['message'][:100]}\n"
-                summary += f"   Count: {group['count']}x | Level: {group['level']} | "
-                summary += f"Time range: {group['first_seen'].strftime('%H:%M:%S')} → {group['last_seen'].strftime('%H:%M:%S')}\n\n"
-        
+                summary += f"   {group['count']}x {group['level']} "
+                summary += f"{group['first_seen'].strftime('%H:%M:%S')}-{group['last_seen'].strftime('%H:%M:%S')}\n\n"
+
         # Show recent unique errors (last 30 distinct)
-        summary += "🕐 RECENT UNIQUE ERRORS (last 30 distinct):\n\n"
+        summary += "RECENT UNIQUE ERRORS:\n\n"
         all_errors_sorted = sorted(all_errors, key=lambda x: x['time'], reverse=True)
         seen_messages = set()
         recent_count = 0
@@ -431,9 +429,6 @@ class LogService:
         # Add advanced pattern analysis if available
         if pattern_analysis_summary:
             summary += "\n" + pattern_analysis_summary
-
-        summary += f"\n--- End of Analysis ---\n"
-        summary += f"(Processed {len(all_errors)} errors into {len(summary)} chars)\n"
 
         return summary
     

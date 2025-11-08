@@ -158,69 +158,34 @@ Direct, technical, cost-conscious. Skip explanations, focus on solutions."""
     @staticmethod
     def format_logs_for_context(logs: Dict[str, str], metadata: Optional[Dict] = None) -> str:
         """
-        Format log files into context string with metadata headers.
+        Format log files into context string with minimal metadata.
 
         Args:
             logs: Dict of {filename: content}
             metadata: Optional metadata about the analysis
 
         Returns:
-            Formatted log context string
+            Formatted log context string (minimal, token-efficient)
         """
         if not logs:
             return "No relevant logs found for the current timeframe."
 
         formatted = ""
 
-        # Add metadata header if provided
+        # Add minimal metadata header if provided
         if metadata:
-            formatted += "=== LOG ANALYSIS CONTEXT ===\n"
-
-            # Services
+            # Only include essential metadata - no decorative headers
             if 'services' in metadata:
-                services_str = ', '.join(metadata['services'])
-                formatted += f"Services Loaded: {services_str}\n"
+                formatted += f"Services: {', '.join(metadata['services'])}\n"
 
-            # Files analyzed
-            if 'files_analyzed' in metadata:
-                file_count = len(metadata['files_analyzed'])
-                formatted += f"Files Analyzed: {file_count} file(s)\n"
-                formatted += f"  Files: {', '.join(metadata['files_analyzed'][:5])}"
-                if file_count > 5:
-                    formatted += f" and {file_count - 5} more"
-                formatted += "\n"
-
-            # Time range
             if 'time_range' in metadata:
-                formatted += f"Time Range: {metadata['time_range']}\n"
+                formatted += f"Time range: {metadata['time_range']}\n"
 
-            # Analysis mode
-            if 'mode' in metadata:
-                mode_display = {
-                    'smart': 'Smart Summary (~10% tokens)',
-                    'focused': 'Focused Analysis (~30% tokens)',
-                    'full': 'Full Inspection (100% tokens)'
-                }.get(metadata['mode'], metadata['mode'])
-                formatted += f"Analysis Mode: {mode_display}\n"
+            formatted += "\n"
 
-            # Preprocessing info
-            if 'preprocessing_applied' in metadata:
-                if metadata['preprocessing_applied']:
-                    formatted += "Preprocessing: Applied (error extraction, deduplication, pattern detection)\n"
-                else:
-                    formatted += "Preprocessing: None (raw logs)\n"
-
-            # Inference confidence (if available)
-            if 'inference_confidence' in metadata:
-                confidence = metadata['inference_confidence']
-                formatted += f"Service Selection Confidence: {confidence:.0%}\n"
-
-            formatted += "===========================\n\n"
-
-        # Add log content
-        formatted += "## Relevant Server Logs\n\n"
+        # Add log content without markdown decoration
         for log_file, content in logs.items():
-            formatted += f"### {log_file}\n```\n{content}\n```\n\n"
+            formatted += f"{log_file}:\n{content}\n\n"
 
         return formatted
     
