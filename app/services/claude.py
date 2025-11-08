@@ -17,12 +17,67 @@ logger = logging.getLogger(__name__)
 
 class ClaudeService:
     """Service for interacting with Claude API."""
-    
-    def __init__(self):
-        """Initialize Anthropic client."""
-        self.client = Anthropic(api_key=settings.anthropic_api_key)
-        self.model = settings.claude_model
-        self.max_tokens = settings.max_tokens
+
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None, max_tokens: Optional[int] = None):
+        """
+        Initialize Anthropic client.
+
+        Args:
+            api_key: Optional API key. If not provided, uses environment variable.
+            model: Optional model name. If not provided, uses default from settings.
+            max_tokens: Optional max tokens. If not provided, uses default from settings.
+        """
+        # Use provided API key or fallback to environment
+        self.api_key = api_key or settings.anthropic_api_key
+        self.client = Anthropic(api_key=self.api_key)
+        self.model = model or settings.claude_model
+        self.max_tokens = max_tokens or settings.max_tokens
+
+    @staticmethod
+    def get_api_key_from_db_or_env(db: Session) -> Tuple[str, str]:
+        """
+        Get API key from database or environment variable.
+        Returns tuple of (api_key, source) where source is 'database' or 'environment'.
+
+        Raises:
+            ValueError: If no API key is configured in either location.
+        """
+        # Try database first
+        db_key = SettingsService.get_api_key(db)
+        if db_key:
+            logger.info("Using API key from database settings")
+            return (db_key, 'database')
+
+        # Fall back to environment
+        if settings.anthropic_api_key:
+            logger.warning("⚠️  Using API key from environment variable. Consider configuring via Settings UI for better management.")
+            return (settings.anthropic_api_key, 'environment')
+
+        # No key found
+        raise ValueError(
+            "No Anthropic API key configured. Please set it via Settings UI or ANTHROPIC_API_KEY environment variable."
+        )
+
+    @classmethod
+    def create_with_db_key(cls, db: Session) -> 'ClaudeService':
+        """
+        Create a ClaudeService instance using API key from database or environment.
+
+        Args:
+            db: Database session
+
+        Returns:
+            ClaudeService instance
+
+        Raises:
+            ValueError: If no API key is configured
+        """
+        api_key, source = cls.get_api_key_from_db_or_env(db)
+
+        # Get model from database if configured
+        model = SettingsService.get_model(db)
+
+        return cls(api_key=api_key, model=model)
     
     def build_system_prompt(self, db: Session) -> str:
         """Build the system prompt for Claude."""

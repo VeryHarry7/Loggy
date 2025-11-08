@@ -2,11 +2,104 @@
 
 ## [Unreleased] - 2025-11-08
 
+### Added - UI-Based API Key Management
+- **AI Provider Settings UI**: New Settings tab for managing Anthropic API configuration
+  - Visual API key input with show/hide toggle
+  - Real-time API key validation with test connection button
+  - Masked key display (e.g., `sk-ant-...AAA`) when configured
+  - Current model display (Claude Sonnet 4.5)
+  - Green status indicator when key is configured
+  - Auto-loads settings on page load/refresh
+  - Location: `templates/settings.html` (AI Provider tab)
+
+- **Database-Based API Key Storage**:
+  - API keys now stored in Settings database table
+  - New methods: `SettingsService.get_api_key()`, `SettingsService.set_api_key()`
+  - Validation method: `SettingsService.validate_api_key()` with test API call
+  - Model configuration: `SettingsService.get_model()`, `SettingsService.set_model()`
+  - Plain text storage (same security model as .env)
+  - Location: `app/services/settings.py:214-278`
+
+- **API Routes for Settings Management**:
+  - `GET /html/settings/ai-provider` - Retrieve masked API key and model
+  - `POST /html/settings/ai-provider` - Save API key with validation
+  - `POST /html/settings/ai-provider/test` - Test connection with current/new key
+  - Rate limiting: 10/min for save, 5/min for test
+  - Location: `app/api/html_routes.py:1638-1741`
+
+### Changed - API Key Configuration
+- **Optional Environment Variable**: API key no longer required in `.env`
+  - `config.py`: Changed `anthropic_api_key` from required to `Optional[str]`
+  - Enables pure UI-based configuration workflow
+  - Environment variable still supported as fallback
+  - Location: `app/config.py:14`
+
+- **ClaudeService Refactored**:
+  - Database-first fallback strategy: DB → Environment → Error
+  - New method: `ClaudeService.get_api_key_from_db_or_env()`
+  - New factory: `ClaudeService.create_with_db_key()`
+  - Logs API key source (database vs environment)
+  - Location: `app/services/claude.py:37-80`
+
+- **Model Configuration Updated**:
+  - Default model: `claude-sonnet-4-5-20250929` (Sonnet 4.5, released Sep 29, 2025)
+  - Previous: `claude-sonnet-4-20250514` (invalid model ID)
+  - Validation now uses configured model dynamically (no hardcoding)
+  - Location: `app/config.py:29`, `app/services/settings.py:257`
+
 ### Fixed
+- **API Key Test Button**: Fixed multipart form parsing error
+  - Issue: Empty FormData sent when input field empty, causing 400 "error parsing body"
+  - Fix: Always send `api_key` field (empty string if not entered)
+  - Backend handles empty string by testing stored database key
+  - Type hint: Changed `api_key: str` to `api_key: Optional[str]` in Form parameter
+  - Location: `templates/settings.html:773`, `app/api/html_routes.py:1691`
+
+- **Page Refresh State**: Fixed settings not loading on page refresh
+  - Issue: `loadAIProviderSettings()` only called when switching to AI tab, not on initial load
+  - Fix: Added IIFE to call settings loader if AI tab is active on page load
+  - Handles URL hash `#ai` correctly
+  - Location: `templates/settings.html:886-893`
+
 - **Service Test Button**: Fixed log sample lines extending beyond container boundary
   - Added `min-w-0` CSS class to flex container to allow proper text truncation
   - Log sample lines now properly truncate with ellipsis within the success box
   - Location: `app/api/html_routes.py:1378`
+
+### Technical Details
+**API Key Validation Flow**:
+1. User enters API key in Settings → AI Provider tab
+2. Clicks "Test Connection"
+3. JavaScript sends key to `/html/settings/ai-provider/test`
+4. Backend creates minimal test request (10 tokens, "Hi" message)
+5. Returns success/error with model confirmation
+6. On save, key stored in database Settings table
+
+**Fallback Strategy**:
+```python
+# Priority order:
+1. Database (SettingsService.get_api_key())
+2. Environment (.env ANTHROPIC_API_KEY)
+3. Error (ValueError raised)
+```
+
+**Empty Input Test Behavior**:
+- Input empty + key in database → Tests stored key
+- Input empty + no key anywhere → Error: "No API key configured"
+- Input has value → Tests the provided key (new or replacement)
+
+### Files Modified
+- `/workspace/app/services/settings.py` - API key CRUD methods, validation
+- `/workspace/app/services/claude.py` - Database-first fallback, factory method
+- `/workspace/app/api/html_routes.py` - Settings routes, validation endpoint
+- `/workspace/templates/settings.html` - AI Provider tab UI, JavaScript
+- `/workspace/app/config.py` - Optional API key, Sonnet 4.5 model
+
+### Security Notes
+- API keys stored in database (plain text, volume-protected)
+- Same security model as `.env` file storage
+- Rate limiting on all API key endpoints
+- Validation requires actual API call (prevents invalid keys)
 
 ## [2025-11-07]
 

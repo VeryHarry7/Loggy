@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Path
-from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
@@ -1611,4 +1611,133 @@ async def save_app_settings(
     except Exception as e:
         logger.error(f"Error saving app settings: {traceback.format_exc()}")
         raise
+
+
+@router.get("/settings/ai-provider")
+async def get_ai_provider_settings(db: Session = Depends(get_db_dependency)):
+    """
+    Get AI provider settings (API key and model)
+    """
+    try:
+        api_key = SettingsService.get_api_key(db)
+        model = SettingsService.get_model(db)
+
+        # Mask API key for security (show only first/last 4 chars)
+        masked_key = ""
+        if api_key:
+            if len(api_key) > 12:
+                masked_key = f"{api_key[:7]}...{api_key[-4:]}"
+            else:
+                masked_key = "***"
+
+        return {
+            "api_key_configured": bool(api_key),
+            "api_key_masked": masked_key,
+            "model": model,
+            "using_env_fallback": not bool(api_key)
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting AI provider settings: {traceback.format_exc()}")
+        raise
+
+
+@router.post("/settings/ai-provider")
+@limiter.limit("10/minute")
+async def save_ai_provider_settings(
+    request: Request,
+    api_key: str = Form(...),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Save AI provider settings (API key)
+    """
+    try:
+        # Validate API key is not empty
+        if not api_key or api_key.strip() == "":
+            return JSONResponse(
+                content={"success": False, "message": "API key cannot be empty"},
+                status_code=400
+            )
+
+        # Validate API key format (basic check)
+        if not api_key.startswith("sk-ant-"):
+            return JSONResponse(
+                content={"success": False, "message": "Invalid API key format. Anthropic keys start with 'sk-ant-'"},
+                status_code=400
+            )
+
+        # Save to database
+        SettingsService.set_api_key(db, api_key.strip())
+
+        logger.info("API key updated successfully")
+        return JSONResponse(
+            content={"success": True, "message": "API key saved successfully"},
+            status_code=200
+        )
+
+    except Exception as e:
+        logger.error(f"Error saving AI provider settings: {traceback.format_exc()}")
+        return JSONResponse(
+            content={"success": False, "message": str(e)},
+            status_code=500
+        )
+
+
+@router.post("/settings/ai-provider/test")
+@limiter.limit("5/minute")
+async def test_ai_provider_connection(
+    request: Request,
+    api_key: Optional[str] = Form(None),
+    db: Session = Depends(get_db_dependency)
+):
+    """
+    Test API key connection.
+    If no API key provided, tests the currently configured key from database.
+    """
+    try:
+        # If no API key provided in form, get from database
+        key_to_test = api_key
+        if not key_to_test:
+            key_to_test = SettingsService.get_api_key(db)
+            if not key_to_test:
+                return JSONResponse(
+                    content={
+                        "success": False,
+                        "message": "No API key configured. Please enter an API key first."
+                    },
+                    status_code=400
+                )
+
+        # Validate the API key
+        result = await SettingsService.validate_api_key(key_to_test)
+
+        if result['valid']:
+            return JSONResponse(
+                content={
+                    "success": True,
+                    "message": result['message'],
+                    "model": result.get('model', 'claude-sonnet-4-5-20250929')
+                },
+                status_code=200
+            )
+        else:
+            return JSONResponse(
+                content={
+                    "success": False,
+                    "message": result['message']
+                },
+                status_code=400
+            )
+
+    except Exception as e:
+        logger.error(f"Error testing AI provider connection: {traceback.format_exc()}")
+        return JSONResponse(
+            content={
+                "success": False,
+                "message": f"Connection test failed: {str(e)}"
+            },
+            status_code=500
+        )
+
 

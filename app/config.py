@@ -8,9 +8,10 @@ import os
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
-    
+
     # API Configuration
-    anthropic_api_key: str
+    # API key is now optional - can be configured via Settings UI instead
+    anthropic_api_key: Optional[str] = None
     
     # Path Configuration - Now reads from environment variables!
     # Defaults work for Docker container, can be overridden for host
@@ -24,7 +25,8 @@ class Settings(BaseSettings):
     log_retention_days: int = 30
     
     # Claude Configuration
-    claude_model: str = "claude-sonnet-4-20250514"
+    # Sonnet 4.5 (latest, released Sep 29, 2025)
+    claude_model: str = "claude-sonnet-4-5-20250929"
     max_tokens: int = 4096
     context_message_limit: int = 30  # Keep last 30 messages in full
     

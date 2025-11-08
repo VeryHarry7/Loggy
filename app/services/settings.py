@@ -210,6 +210,130 @@ class SettingsService:
         """
         return SettingsService.get_value(db, 'ai_provider', 'claude')
 
+    @staticmethod
+    def get_api_key(db: Session) -> Optional[str]:
+        """
+        Get the Anthropic API key from settings.
+        Returns None if not configured.
+        """
+        return SettingsService.get_value(db, 'anthropic_api_key', None)
+
+    @staticmethod
+    def set_api_key(db: Session, api_key: str) -> Settings:
+        """
+        Save the Anthropic API key to settings.
+        Creates the setting if it doesn't exist.
+
+        Args:
+            db: Database session
+            api_key: The Anthropic API key (stored as plain text)
+
+        Returns:
+            Settings object
+        """
+        # Check if setting exists
+        setting = SettingsService.get(db, 'anthropic_api_key')
+
+        if setting:
+            # Update existing
+            return SettingsService.set(db, 'anthropic_api_key', api_key)
+        else:
+            # Create new
+            return SettingsService.create(
+                db=db,
+                key='anthropic_api_key',
+                value=api_key,
+                category='ai',
+                data_type='string',
+                description='Anthropic API key for Claude AI'
+            )
+
+    @staticmethod
+    def get_model(db: Session) -> str:
+        """
+        Get the configured Claude model.
+        Returns default model if not configured.
+        """
+        return SettingsService.get_value(db, 'anthropic_model', 'claude-sonnet-4-5-20250929')
+
+    @staticmethod
+    def set_model(db: Session, model: str) -> Settings:
+        """
+        Save the Claude model to settings.
+        Creates the setting if it doesn't exist.
+        """
+        # Check if setting exists
+        setting = SettingsService.get(db, 'anthropic_model')
+
+        if setting:
+            return SettingsService.set(db, 'anthropic_model', model)
+        else:
+            return SettingsService.create(
+                db=db,
+                key='anthropic_model',
+                value=model,
+                category='ai',
+                data_type='string',
+                description='Claude model to use for AI requests'
+            )
+
+    @staticmethod
+    async def validate_api_key(api_key: str, model: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Validate an Anthropic API key by making a test request.
+
+        Args:
+            api_key: The API key to validate
+            model: Optional model to test with (defaults to configured model)
+
+        Returns:
+            Dict with 'valid' (bool) and 'message' (str) keys
+        """
+        try:
+            from anthropic import Anthropic
+            from app.config import settings
+
+            # Use provided model or fall back to configured model
+            test_model = model or settings.claude_model
+
+            # Create client with the provided API key
+            client = Anthropic(api_key=api_key)
+
+            # Make a minimal test request
+            response = client.messages.create(
+                model=test_model,
+                max_tokens=10,
+                messages=[{"role": "user", "content": "Hi"}]
+            )
+
+            # If we got a response, the key is valid
+            return {
+                'valid': True,
+                'message': 'API key validated successfully',
+                'model': test_model
+            }
+
+        except Exception as e:
+            error_msg = str(e)
+
+            # Parse common errors
+            if 'invalid_api_key' in error_msg.lower() or 'authentication' in error_msg.lower():
+                return {
+                    'valid': False,
+                    'message': 'Invalid API key. Please check your Anthropic API key.'
+                }
+            elif 'rate_limit' in error_msg.lower():
+                # Rate limited means key is valid
+                return {
+                    'valid': True,
+                    'message': 'API key is valid (rate limit reached during validation)'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'message': f'Validation failed: {error_msg}'
+                }
+
     # Internal helper methods
 
     @staticmethod

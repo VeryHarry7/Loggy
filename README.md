@@ -36,6 +36,23 @@ export LOG_DIR=/path/to/loggy/logs/aggregated
 http://your-server-ip:8181
 ```
 
+### Configure API Key (First-Time Setup)
+**Option 1: Via Web UI (Recommended)**
+1. Navigate to `http://your-server-ip:8181`
+2. Go to Settings → AI Provider tab
+3. Enter your Anthropic API key
+4. Click "Test Connection" to verify
+5. Click "Save API Key"
+
+**Option 2: Via Environment Variable (Legacy)**
+Edit `.env` file in your installation directory:
+```bash
+ANTHROPIC_API_KEY=sk-ant-api03-...
+```
+Then restart: `docker-compose restart`
+
+**Note:** UI configuration takes priority over environment variables.
+
 ### View Database Size
 ```bash
 du -h /path/to/loggy/data/conversations.db
@@ -51,7 +68,15 @@ tar -czf loggy-backup-$(date +%Y%m%d).tar.gz /path/to/loggy/
 tar -xzf loggy-backup-YYYYMMDD.tar.gz -C /path/to/restore/
 ```
 
-## Configuration File
+## Configuration
+
+**Web UI (Recommended):**
+- Navigate to Settings → AI Provider tab for API key management
+- Settings → Services for log source configuration
+- Settings → Context for custom environment details
+- Changes take effect immediately (no restart required)
+
+**Configuration File (Legacy):**
 Edit: `.env` file in your installation directory
 
 After editing, restart container:
@@ -72,8 +97,10 @@ docker-compose logs
 2. Run manually with correct paths (see Manual Log Aggregation above)
 
 **API errors:**
-- Verify API key in your `.env` file
-- Check: https://console.anthropic.com/
+- Check API key in Settings → AI Provider tab
+- Use "Test Connection" button to verify key
+- Alternatively, verify API key in your `.env` file
+- Get a new key: https://console.anthropic.com/
 
 ## Support
 GitHub: https://github.com/VeryHarry7/Loggy
