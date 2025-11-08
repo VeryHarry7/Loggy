@@ -1,6 +1,14 @@
 # Loggy Changelog
 
-## [Unreleased] - 2025-11-07
+## [Unreleased] - 2025-11-08
+
+### Fixed
+- **Service Test Button**: Fixed log sample lines extending beyond container boundary
+  - Added `min-w-0` CSS class to flex container to allow proper text truncation
+  - Log sample lines now properly truncate with ellipsis within the success box
+  - Location: `app/api/html_routes.py:1378`
+
+## [2025-11-07]
 
 ### Added - Service Description System
 - **Database Schema**: Added `description` column to `monitored_services` table (VARCHAR 500, nullable)

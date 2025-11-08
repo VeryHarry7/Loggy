@@ -1375,7 +1375,7 @@ async def test_service_connection(
                     <svg class="w-5 h-5 text-green-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
                     </svg>
-                    <div class="flex-1">
+                    <div class="flex-1 min-w-0">
                         <div class="text-sm font-medium text-green-300">{html.escape(result['message'])}</div>
                         <div class="mt-2 text-xs text-gray-400">
                             <div><strong>Available files:</strong></div>
@@ -1383,7 +1383,7 @@ async def test_service_connection(
                                 {''.join(f'<li>{html.escape(f)}</li>' for f in result['log_files'][:3])}
                             </ul>
                         </div>
-                        {('<div class="mt-2 text-xs text-gray-400 overflow-hidden"><strong>Sample (first 3 lines):</strong><div class="mt-1 p-2 bg-gray-800 rounded text-xs space-y-1">' + ''.join(f'<div class="truncate">{html.escape(line)}</div>' for line in result["sample_lines"][:3]) + '</div></div>') if result['sample_lines'] else ''}
+                        {('<div class="mt-2 text-xs text-gray-400"><strong>Sample (first 3 lines):</strong><div class="mt-1 p-2 bg-gray-800 rounded text-xs space-y-1">' + ''.join(f'<div class="truncate">{html.escape(line)}</div>' for line in result["sample_lines"][:3]) + '</div></div>') if result['sample_lines'] else ''}
                     </div>
                 </div>
             </div>
