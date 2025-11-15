@@ -39,7 +39,9 @@
       "Bash(comm -23:*)",
       "Bash(netstat:*)",
       "Bash(ss:*)",
-      "Bash(xargs:*)"
+      "Bash(xargs:*)",
+      "Bash(git commit:*)",
+      "Bash(node --check:*)"
     ],
     "deny": [],
     "ask": []
