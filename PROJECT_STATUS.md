@@ -137,7 +137,32 @@ Loggy is **ready for limited distribution** to friends on TrueNAS. All core feat
 
 ### 🔴 High Priority (Before Public Release)
 
-#### 1. Log Collection Monitoring
+#### 1. Local AI Provider Support
+**Status:** Planned - See `docs/MULTI_PROVIDER_AI_PLAN.md`
+**Why Important:** User requested before v1.0 release
+**User Requirement:** "I want to see local AI support before official release!"
+
+**Scope:**
+- Support for Ollama and compatible local AI servers
+- Model discovery via API
+- Mixed provider support (e.g., local inference + Claude analysis)
+- Cost display as "Free (Local)"
+- User control over model selection via dropdowns
+
+**Estimated Effort:** 2-3 weeks
+- Week 1: Provider abstraction + Local AI core
+- Week 2: Model discovery + UI implementation
+- Week 3: Testing, polish, documentation
+
+**Benefits:**
+- Zero cost option for users
+- Privacy-focused alternative
+- Supports hybrid setups (free inference + quality cloud analysis)
+- Future-proof for adding more providers
+
+**See:** Complete implementation plan in `docs/MULTI_PROVIDER_AI_PLAN.md`
+
+#### 2. Log Collection Monitoring
 **Status:** Not Implemented
 **Why Important:** Users won't know if log aggregation is failing
 
@@ -222,42 +247,81 @@ Loggy is **ready for limited distribution** to friends on TrueNAS. All core feat
 
 ## Clean Slate Roadmap
 
-### Immediate (Before Friend Distribution)
-1. **Test with API Credits** (when available)
-   - Run PENDING_VERIFICATION.md test plan
-   - Verify cost estimates are accurate
-   - Confirm prompt caching works
+### Immediate (Before v1.0 Release)
 
-2. **Optional: Add Log Collection Monitoring**
-   - High value for production use
-   - Users will appreciate visibility into collection health
-   - Can defer to v1.1 if needed
+#### 1. Local AI Provider Support (2-3 weeks) 🔥 NEW PRIORITY
+**User Requirement:** "I want to see local AI support before official release!"
 
-3. **Build Distribution Package**
-   ```bash
-   ./scripts/create-distribution.sh
-   ```
+- **Week 1**: Provider abstraction + Local AI core
+  - Create base AIProvider class
+  - Implement LocalAIProvider (Ollama + compatible)
+  - Refactor existing ClaudeService
+  - Maintain backward compatibility
 
-### Short Term (Friend Feedback Phase)
-1. Gather feedback from TrueNAS friends
-2. Fix any critical bugs discovered
-3. Improve documentation based on questions
-4. Consider log collection monitoring if users struggle
+- **Week 2**: Model discovery + UI
+  - Implement model discovery API calls
+  - Build settings UI for provider selection
+  - Add model dropdown components
+  - Support mixed providers (local + cloud)
 
-### Medium Term (v1.0 Public Release)
-1. Implement log collection monitoring (if not done)
-2. Rewrite README.md with marketing focus
-3. Add screenshots/demo video
-4. Publish to Docker Hub (public)
-5. Submit to Unraid Community Apps
-6. Create GitHub releases with changelogs
+- **Week 3**: Testing + documentation
+  - Comprehensive testing (all scenarios)
+  - User guide for local AI setup
+  - Performance benchmarks
+  - Cost comparison documentation
+
+**Deliverable:** v1.0 with Local AI support
+
+#### 2. Test with API Credits (when available)
+- Run PENDING_VERIFICATION.md test plan
+- Verify cost estimates are accurate
+- Confirm prompt caching works
+
+#### 3. Optional: Log Collection Monitoring
+- High value for production use
+- Can defer to v1.1 if needed based on timeline
+
+### Short Term (v1.0 Public Release)
+
+After Local AI implementation:
+
+1. **Final Testing**
+   - Test all provider combinations
+   - Verify backward compatibility
+   - Performance benchmarks
+
+2. **Documentation Complete**
+   - Rewrite README.md with features
+   - Provider comparison guide
+   - Screenshots/demo video
+   - Local AI setup instructions
+
+3. **Distribution**
+   - Build distribution package
+   - Publish to Docker Hub
+   - Submit to Unraid Community Apps
+   - Create GitHub releases
+
+### Medium Term (v1.1+)
+
+1. **Additional Providers** (based on demand)
+   - OpenAI (ChatGPT)
+   - Google Gemini
+   - Provider comparison dashboard
+
+2. **Enhancements**
+   - Log collection monitoring
+   - Provider fallback logic
+   - Model performance tracking
+   - Cost optimization reports
 
 ### Long Term (v2.0+)
-1. Multi-AI provider support (OpenAI, Gemini, local)
-2. Real-time log monitoring and alerts
-3. Hardware metrics integration
-4. Advanced analytics dashboard
-5. Mobile app / push notifications
+
+1. Real-time log monitoring and alerts
+2. Hardware metrics integration
+3. Advanced analytics dashboard
+4. Mobile app / push notifications
+5. Custom provider plugins
 
 ---
 
@@ -400,9 +464,15 @@ docker exec loggy python -m app.migrations.run_migrations
 
 ## Summary
 
-**Current State:** Feature-complete for v0.9, ready for friend testing
-**Blockers:** None for distribution, API credits needed for final testing
-**Next Step:** Build distribution package and share with TrueNAS friends
-**Timeline:** Ready to distribute now, v1.0 public release after feedback cycle
+**Current State:** Feature-complete for v0.9, ready for local AI implementation
+**New Priority:** Local AI support requested before v1.0 release
+**Timeline:** 2-3 weeks for Local AI implementation, then v1.0 release
+**Next Step:** Implement multi-provider AI support (Ollama + compatible servers)
 
-The application is **production-ready** for limited distribution. All major features work, documentation is complete, and security checks are automated. The log collection monitoring feature is the only significant gap, but it's not a blocker for initial distribution.
+The application is **feature-complete** for current functionality. User has requested **Local AI provider support before official v1.0 release**, which adds 2-3 weeks to the roadmap. Complete implementation plan available in `docs/MULTI_PROVIDER_AI_PLAN.md`.
+
+**Updated Release Strategy:**
+1. Implement Local AI support (2-3 weeks)
+2. Final testing and documentation
+3. v1.0 public release with local AI support
+4. Friend testing can happen with v0.9 or wait for v1.0
