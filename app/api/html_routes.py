@@ -38,43 +38,7 @@ claude_service = ClaudeService()
 # Set up Jinja2 environment for components
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 
-async def generate_service_description_background(service_name: str, display_name: str):
-    """
-    Background task to generate AI description for a service asynchronously.
-
-    Args:
-        service_name: Service name
-        display_name: Service display name
-    """
-    try:
-        logger.info(f"🤖 Starting async description generation for '{service_name}'")
-
-        # Run the synchronous AI call in a thread pool to avoid blocking
-        loop = asyncio.get_event_loop()
-        description = await loop.run_in_executor(
-            None,
-            ServicesService.generate_description,
-            service_name,
-            display_name
-        )
-
-        if description:
-            # Update the service with the generated description
-            db = next(get_db())
-            try:
-                ServicesService.update(
-                    db=db,
-                    name=service_name,
-                    description=description
-                )
-                logger.info(f"✓ Description updated for '{service_name}': {description[:50]}...")
-            finally:
-                db.close()
-        else:
-            logger.warning(f"⚠️ Description generation failed for '{service_name}'")
-
-    except Exception as e:
-        logger.error(f"Error in background description generation for '{service_name}': {e}")
+# AI description generation removed - Claude Haiku knows what these services are from training data
 
 def render_message(
     role: str,
@@ -148,6 +112,8 @@ def render_alert(alert_type: str, message: str, dismissible: bool = False) -> st
 
 def render_authorization_popup(services: list, cost_estimate: dict, conversation_id: int) -> str:
     """
+    DEPRECATED: Use render_analysis_setup instead
+
     Render authorization popup using the authorization_popup component macro
 
     Args:
@@ -162,21 +128,6 @@ def render_authorization_popup(services: list, cost_estimate: dict, conversation
     return template.module.render(services, cost_estimate, conversation_id)
 
 
-def render_stats_dashboard(stats: dict) -> str:
-    """
-    Render stats dashboard using the stats_dashboard component macro
-
-    Args:
-        stats: Dict with statistics data including total_conversations, total_messages,
-               total_tokens_used, total_cost, database_size_bytes, oldest_conversation_date
-    """
-    # Load the stats dashboard component template
-    template = jinja_env.get_template('components/stats_dashboard.html')
-
-    # Render the macro
-    return template.module.render(stats)
-
-
 def render_service_selector(
     available_services: list,
     default_selected: list,
@@ -185,6 +136,8 @@ def render_service_selector(
     clarification: Optional[str] = None
 ) -> str:
     """
+    DEPRECATED: Use render_analysis_setup instead
+
     Render service selector using the service_selector component macro
 
     Args:
@@ -207,14 +160,65 @@ def render_service_selector(
     )
 
 
+def render_analysis_setup(
+    available_services: list,
+    default_selected: list,
+    conversation_id: int,
+    user_message: str,
+    clarification: Optional[str] = None,
+    cost_estimate: Optional[dict] = None,
+    show_service_grid: bool = True
+) -> str:
+    """
+    Render unified analysis setup modal
+
+    Args:
+        available_services: List of dicts with 'name', 'display_name', 'description'
+        default_selected: List of service names to pre-select
+        conversation_id: ID of the conversation
+        user_message: The original user message
+        clarification: Optional clarification question from inference
+        cost_estimate: Optional pre-calculated cost estimate dict
+        show_service_grid: Whether to show service selection grid (False for authorization mode)
+    """
+    # Load the analysis setup component template
+    template = jinja_env.get_template('components/analysis_setup.html')
+
+    # Render the macro
+    return template.module.render(
+        available_services=available_services,
+        default_selected=default_selected,
+        conversation_id=conversation_id,
+        user_message=user_message,
+        clarification=clarification,
+        cost_estimate=cost_estimate,
+        show_service_grid=show_service_grid
+    )
+
+
+def render_stats_dashboard(stats: dict) -> str:
+    """
+    Render stats dashboard using the stats_dashboard component macro
+
+    Args:
+        stats: Dict with statistics data including total_conversations, total_messages,
+               total_tokens_used, total_cost, database_size_bytes, oldest_conversation_date
+    """
+    # Load the stats dashboard component template
+    template = jinja_env.get_template('components/stats_dashboard.html')
+
+    # Render the macro
+    return template.module.render(stats)
+
+
 def get_available_services(db: Session) -> list:
     """
     Get list of available services for selection.
 
     Returns list of dicts with:
-    - name: Service identifier
-    - display_name: Human-readable name
-    - description: Brief description
+    - name: Service identifier and display name (e.g., 'jellyfin', 'radarr')
+    - display_name: Capitalized version for UI (e.g., 'Jellyfin', 'Radarr')
+    - description: Log source path
     """
     # Get monitored services from database
     monitored = ServicesService.get_all(db)
@@ -223,20 +227,20 @@ def get_available_services(db: Session) -> list:
     for svc in monitored:
         services.append({
             'name': svc.name,
-            'display_name': svc.display_name,
-            'description': f"Log source: {svc.log_source}"
+            'display_name': svc.display_name or svc.name.capitalize(),
+            'description': f"Source: {svc.log_source}"
         })
 
     # Add default services if none configured
     if not services:
         default_services = [
-            {'name': 'jellyfin', 'display_name': 'Jellyfin', 'description': 'Media server logs'},
-            {'name': 'sabnzbd', 'display_name': 'SABnzbd', 'description': 'Usenet downloader logs'},
-            {'name': 'radarr', 'display_name': 'Radarr', 'description': 'Movie management logs'},
-            {'name': 'sonarr', 'display_name': 'Sonarr', 'description': 'TV series management logs'},
-            {'name': 'syslog', 'display_name': 'System', 'description': 'System logs (disk, hardware)'},
-            {'name': 'nginx', 'display_name': 'Nginx', 'description': 'Web server logs'},
-            {'name': 'docker', 'display_name': 'Docker', 'description': 'Container management logs'},
+            {'name': 'jellyfin', 'display_name': 'Jellyfin', 'description': 'Docker container'},
+            {'name': 'sabnzbd', 'display_name': 'SABnzbd', 'description': 'Docker container'},
+            {'name': 'radarr', 'display_name': 'Radarr', 'description': 'Docker container'},
+            {'name': 'sonarr', 'display_name': 'Sonarr', 'description': 'Docker container'},
+            {'name': 'syslog', 'display_name': 'System', 'description': 'System logs'},
+            {'name': 'nginx', 'display_name': 'Nginx', 'description': 'Web server'},
+            {'name': 'docker', 'display_name': 'Docker', 'description': 'Container runtime'},
         ]
         services = default_services
 
@@ -428,13 +432,6 @@ async def _process_message(
         configured_services = ServicesService.get_enabled(db)
         available_service_names = [s.name for s in configured_services]
 
-        # Build service descriptions dict
-        service_descriptions = {
-            s.name: s.description
-            for s in configured_services
-            if s.description
-        }
-
         # Fallback to defaults if no services configured
         if not available_service_names:
             available_service_names = ['jellyfin', 'radarr', 'sonarr', 'prowlarr', 'syslog', 'nginx', 'docker']
@@ -447,8 +444,7 @@ async def _process_message(
         try:
             logger.info("🤖 Running inference to identify relevant services...")
             inference_service = InferenceService(
-                available_services=available_service_names,
-                service_descriptions=service_descriptions
+                available_services=available_service_names
             )
             inference_result = inference_service.analyze_intent(
                 user_message=message,
@@ -463,14 +459,16 @@ async def _process_message(
 
             # Check if clarification is needed
             if inference_result.needs_clarification:
-                selector_html = render_service_selector(
+                setup_html = render_analysis_setup(
                     available_services=get_available_services(db),
                     default_selected=inference_result.services,
                     conversation_id=conversation_id,
                     user_message=message,
-                    clarification=inference_result.clarification_question
+                    clarification=inference_result.clarification_question,
+                    cost_estimate=None,
+                    show_service_grid=True
                 )
-                return HTMLResponse(content=user_html + selector_html)
+                return HTMLResponse(content=user_html + setup_html)
 
             # Check for auto-escalation
             if inference_service.should_auto_escalate(messages, inference_result.confidence):
@@ -481,16 +479,18 @@ async def _process_message(
 
         except HaikuUnavailableError as e:
             logger.warning(f"⚠️  Inference unavailable: {e}")
-            selector_html = render_service_selector(
+            setup_html = render_analysis_setup(
                 available_services=get_available_services(db),
                 default_selected=[],
                 conversation_id=conversation_id,
                 user_message=message,
-                clarification="Automatic service detection is currently unavailable. Please select services manually."
+                clarification="Automatic service detection is currently unavailable. Please select services manually.",
+                cost_estimate=None,
+                show_service_grid=True
             )
-            return HTMLResponse(content=user_html + selector_html)
+            return HTMLResponse(content=user_html + setup_html)
 
-        # Estimate log cost and request authorization if needed
+        # Estimate log cost and show analysis setup if logs needed
         if inference_result and inference_result.services:
             cost_estimate = estimate_log_cost_from_inference(
                 services=inference_result.services,
@@ -498,13 +498,17 @@ async def _process_message(
                 analysis_mode=inference_result.analysis_mode
             )
 
-            logger.info(f"💰 Requesting authorization (estimated: ${cost_estimate['estimated_cost']:.4f})")
-            auth_html = render_authorization_popup(
-                services=inference_result.services,
+            logger.info(f"💰 Showing analysis setup (estimated: ${cost_estimate['estimated_cost']:.4f})")
+            setup_html = render_analysis_setup(
+                available_services=get_available_services(db),
+                default_selected=inference_result.services,
+                conversation_id=conversation_id,
+                user_message=message,
+                clarification=None,
                 cost_estimate=cost_estimate,
-                conversation_id=conversation_id
+                show_service_grid=True  # Allow user to modify service selection
             )
-            return HTMLResponse(content=user_html + auth_html)
+            return HTMLResponse(content=user_html + setup_html)
 
         # Proceed with analysis
         logs = {}
@@ -940,10 +944,10 @@ async def authorize_logs(
         total_time = time.time() - request_start_time
         logger.info(f"[PERF] ✅ Authorized log analysis completed in {total_time:.2f}s | Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}")
 
-        # Remove authorization popup with out-of-band swap
-        popup_removal = f'<div id="authorization-popup-{conversation_id}" hx-swap-oob="true"></div>'
+        # Remove analysis setup modal with out-of-band swap
+        modal_removal = f'<div id="analysis-setup-{conversation_id}" hx-swap-oob="true"></div>'
 
-        return HTMLResponse(content=assistant_html + popup_removal)
+        return HTMLResponse(content=assistant_html + modal_removal)
 
     except Exception as e:
         logger.error(f"Error in authorize_logs: {traceback.format_exc()}")
@@ -1027,12 +1031,10 @@ async def cancel_logs(
 
         logger.info(f"[INFO] User cancelled log access for conversation {conversation_id}")
 
-        # Remove authorization popup/selector with out-of-band swap
-        # Try to remove both since we don't know which one the user saw
-        popup_removal = f'<div id="authorization-popup-{conversation_id}" hx-swap-oob="true"></div>'
-        selector_removal = f'<div id="service-selector-{conversation_id}" hx-swap-oob="true"></div>'
+        # Remove analysis setup modal with out-of-band swap
+        modal_removal = f'<div id="analysis-setup-{conversation_id}" hx-swap-oob="true"></div>'
 
-        return HTMLResponse(content=assistant_html + popup_removal + selector_removal)
+        return HTMLResponse(content=assistant_html + modal_removal)
 
     except Exception as e:
         logger.error(f"Error in cancel_logs: {traceback.format_exc()}")
@@ -1048,6 +1050,7 @@ async def analyze_with_selection(
     time_range: int = Form(...),
     analysis_mode: str = Form(...),
     user_message: str = Form(...),
+    clarification_response: Optional[str] = Form(None),
     db: Session = Depends(get_db_dependency)
 ):
     """
@@ -1058,6 +1061,7 @@ async def analyze_with_selection(
         time_range: Number of days to analyze
         analysis_mode: "smart", "focused", or "full"
         user_message: Original user message
+        clarification_response: Optional additional context from user
     """
     request_start_time = time.time()
 
@@ -1090,17 +1094,47 @@ async def analyze_with_selection(
 
         # Require authorization for significant cost (>$0.05)
         if cost_estimate['estimated_cost'] > 0.05:
-            logger.info(f"💰 Cost ${cost_estimate['estimated_cost']:.4f} requires authorization")
-            auth_html = render_authorization_popup(
-                services=services,
+            logger.info(f"💰 Cost ${cost_estimate['estimated_cost']:.4f} requires confirmation")
+            setup_html = render_analysis_setup(
+                available_services=get_available_services(db),
+                default_selected=services,
+                conversation_id=conversation_id,
+                user_message=user_message,
+                clarification=f"This analysis will cost approximately ${cost_estimate['estimated_cost']:.4f}. Please confirm to proceed.",
                 cost_estimate=cost_estimate,
-                conversation_id=conversation_id
+                show_service_grid=False  # Don't allow changing services in confirmation step
             )
-            return HTMLResponse(content=auth_html)
+            return HTMLResponse(content=setup_html)
+
+        # Handle clarification response if provided
+        effective_message = user_message
+        clarification_html = ""
+
+        if clarification_response and clarification_response.strip():
+            # Append to effective message for Claude
+            effective_message = f"{user_message}\n\n[Additional context from user]: {clarification_response.strip()}"
+            logger.info(f"📝 User provided clarification: {clarification_response[:100]}...")
+
+            # Store clarification as a user message in the database
+            clarification_message_obj = ConversationService.add_message(
+                db=db,
+                conversation_id=conversation_id,
+                role="user",
+                content=clarification_response.strip(),
+                tokens_used=0,
+                cost=0.0
+            )
+
+            # Render clarification as user message HTML
+            clarification_html = render_message(
+                role="user",
+                content=clarification_message_obj.content,
+                timestamp=clarification_message_obj.timestamp
+            )
 
         # Load logs with selected services
         logs, source_files = LogService.load_logs_for_message(
-            user_message=user_message,
+            user_message=effective_message,
             days_back=time_range,
             services_override=services
         )
@@ -1119,7 +1153,7 @@ async def analyze_with_selection(
         response_text, usage_data, log_files_used = claude_service.chat(
             db=db,
             messages=messages,
-            new_message=user_message,
+            new_message=effective_message,  # Use message with clarification if provided
             logs=logs,
             summary=conversation.summary,
             log_metadata=analysis_metadata
@@ -1170,10 +1204,11 @@ async def analyze_with_selection(
             f"Tokens: {usage_data['total_tokens']} | Cost: ${usage_data['total_cost']:.4f}"
         )
 
-        # Remove service selector with out-of-band swap
-        selector_removal = f'<div id="service-selector-{conversation_id}" hx-swap-oob="true"></div>'
+        # Remove analysis setup modal with out-of-band swap
+        modal_removal = f'<div id="analysis-setup-{conversation_id}" hx-swap-oob="true"></div>'
 
-        return HTMLResponse(content=assistant_html + selector_removal)
+        # Return clarification (if any) + assistant response + modal removal
+        return HTMLResponse(content=clarification_html + assistant_html + modal_removal)
 
     except Exception as e:
         logger.error(f"Error in analyze_with_selection: {traceback.format_exc()}")
@@ -1285,7 +1320,6 @@ async def toggle_service(
 async def add_service(
     request: Request,
     name: str = Form(..., regex="^[a-zA-Z0-9_-]+$", min_length=1, max_length=100),
-    display_name: str = Form(..., min_length=1, max_length=200),
     log_source: str = Form(..., min_length=1, max_length=500),
     enabled: bool = Form(False),
     db: Session = Depends(get_db_dependency)
@@ -1295,8 +1329,7 @@ async def add_service(
 
     Args:
         request: FastAPI request (for rate limiting)
-        name: Service name (alphanumeric, dash, underscore only)
-        display_name: Human-readable name
+        name: Service name (alphanumeric, dash, underscore only) - also used as display name
         log_source: Log source (will be prefixed with docker: or file:)
         enabled: Whether to enable immediately
         db: Database session
@@ -1316,6 +1349,9 @@ async def add_service(
             else:
                 log_source = f'docker:{log_source}'
 
+        # Auto-generate display_name from name (capitalize each word)
+        display_name = name.replace('_', ' ').replace('-', ' ').title()
+
         with DatabaseOperationLogger("create_service", {"name": name, "display_name": display_name}):
             service = ServicesService.create(
                 db=db,
@@ -1325,9 +1361,7 @@ async def add_service(
                 enabled=enabled
             )
 
-        # Trigger async description generation (non-blocking)
-        asyncio.create_task(generate_service_description_background(name, display_name))
-        logger.info(f"Triggered async description generation for '{name}'")
+        # AI description generation removed - not needed
 
         # Return new service item HTML
         template = jinja_env.get_template('components/service_item.html')
@@ -1431,19 +1465,17 @@ async def test_service_connection(
 async def update_service(
     request: Request,
     name: str = Path(..., regex="^[a-zA-Z0-9_-]+$", max_length=100),
-    display_name: str = Form(...),
     log_source: str = Form(...),
     db: Session = Depends(get_db_dependency)
 ):
     """
-    Update a service.
+    Update a service (only log source can be changed - name and display_name are derived from service name).
     """
     try:
-        # Update the service
+        # Update the service (display_name stays the same, derived from name)
         service = ServicesService.update(
             db,
             name=name,
-            display_name=display_name,
             log_source=log_source
         )
 

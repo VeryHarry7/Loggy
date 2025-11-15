@@ -185,11 +185,6 @@ const AppState = {
         window.addEventListener('popstate', () => {
             this.syncUI();
         });
-
-        console.log('AppState initialized', {
-            conversationId: this.conversationId,
-            isArchived: this.conversationIsArchived
-        });
     }
 };
 

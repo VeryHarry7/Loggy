@@ -56,48 +56,26 @@ class InferenceService:
     HAIKU_INPUT_COST = 1.00   # $1.00 per 1M input tokens
     HAIKU_OUTPUT_COST = 5.00  # $5.00 per 1M output tokens
 
-    def __init__(self, available_services: Optional[List[str]] = None, service_descriptions: Optional[Dict[str, str]] = None):
+    def __init__(self, available_services: Optional[List[str]] = None):
         """
         Initialize Anthropic client for Haiku.
 
         Args:
             available_services: List of service names to consider for inference.
                               If None, uses default AVAILABLE_SERVICES.
-            service_descriptions: Optional dict mapping service names to descriptions.
-                                If None, uses hardcoded descriptions for known services.
         """
         self.client = Anthropic(api_key=settings.anthropic_api_key)
         self.available_services = available_services if available_services is not None else self.AVAILABLE_SERVICES
-        self.service_descriptions = service_descriptions if service_descriptions is not None else {}
 
-    def _build_service_descriptions(self) -> str:
+    def _build_service_list(self) -> str:
         """
-        Build service descriptions section for the prompt.
+        Build available services list for the prompt.
 
         Returns:
-            Formatted string with service descriptions
+            Formatted string with available service names
         """
-        # Hardcoded fallback descriptions for known services
-        fallback_descriptions = {
-            'jellyfin': 'Media server (playback, transcoding, streaming)',
-            'sabnzbd': 'Usenet downloader',
-            'radarr': 'Movie management/automation',
-            'sonarr': 'TV series management/automation',
-            'prowlarr': 'Indexer manager',
-            'jellyseerr': 'Media request management',
-            'syslog': 'System logs (disk, array, hardware, boot)',
-            'nginx': 'Web server/reverse proxy',
-            'docker': 'Container management',
-            'llama': 'Local LLM inference'
-        }
-
-        descriptions = []
-        for service in self.available_services:
-            # Use database description if available, otherwise fallback
-            desc = self.service_descriptions.get(service) or fallback_descriptions.get(service) or "Custom service/container"
-            descriptions.append(f"- {service}: {desc}")
-
-        return '\n'.join(descriptions)
+        # Just list the service names - Haiku knows what these are from training data
+        return ', '.join(self.available_services)
 
     def build_inference_prompt(self, user_message: str, conversation_history: List[Message]) -> str:
         """
@@ -128,10 +106,7 @@ class InferenceService:
 5. Whether clarification is needed
 
 ## Available Services
-{', '.join(self.available_services)}
-
-## Service Descriptions
-{self._build_service_descriptions()}
+{self._build_service_list()}
 
 ## Conversation Context
 {context if context else "No previous context"}
