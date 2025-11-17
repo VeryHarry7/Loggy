@@ -33,3 +33,11 @@ exports/
 *.bak
 *.save
 *.orig
+
+# Distribution artifacts
+*.tar.gz
+*.tar.gz.sha256
+loggy-distribution/
+
+# Claude Code local settings
+.claude/settings.local.json

@@ -35,7 +35,7 @@ chmod 755 /mnt/user/appdata/loggy/exports
 
 **Application Name:** `loggy`
 
-**Image Repository:** `[your-registry]/loggy` (you'll build and push this image)
+**Image Repository:** `ghcr.io/veryharry7/loggy:latest`
 
 **Container Configuration:**
 - Port: Host `8181` → Container `5000`
@@ -63,7 +63,7 @@ version: '3.8'
 
 services:
   loggy:
-    image: [your-registry]/loggy:latest
+    image: ghcr.io/veryharry7/loggy:latest
     container_name: loggy
     restart: unless-stopped
 
@@ -102,39 +102,13 @@ Open your browser to: `http://[truenas-ip]:8181`
 
 You should see the Loggy interface. The app is ready to use!
 
-## Building the Image
+## Docker Image
 
-Since you're distributing to friends, you'll need to either:
+The Loggy Docker image is automatically built and published to GitHub Container Registry.
 
-### Option 1: Export/Import Image (Easiest for sharing)
+**Image URL:** `ghcr.io/veryharry7/loggy:latest`
 
-On your build machine:
-```bash
-# Build the image
-cd /path/to/loggy
-docker build -t loggy:latest .
-
-# Save to file
-docker save loggy:latest | gzip > loggy-latest.tar.gz
-```
-
-On TrueNAS:
-```bash
-# Load the image
-gunzip -c loggy-latest.tar.gz | docker load
-
-# Verify it loaded
-docker images | grep loggy
-```
-
-Then use `loggy:latest` as the image in TrueNAS Apps or docker-compose.
-
-### Option 2: Use a Registry (Better for updates)
-
-Push to Docker Hub or GitHub Container Registry, then your friends can pull directly:
-```yaml
-image: yourusername/loggy:latest
-```
+Docker will automatically pull the latest version when you deploy. No manual building required!
 
 ## Initial Configuration
 
@@ -310,13 +284,10 @@ docker start loggy
 
 ### Update Loggy
 ```bash
-# Pull new image (if using registry)
-docker pull yourusername/loggy:latest
+# Pull the latest image
+docker pull ghcr.io/veryharry7/loggy:latest
 
-# Or load new image file
-gunzip -c loggy-latest.tar.gz | docker load
-
-# Recreate container
+# Recreate container with new image
 docker-compose down
 docker-compose up -d
 ```
@@ -364,20 +335,19 @@ Loggy uses Claude AI which has API costs:
 
 ## Sharing with Friends
 
-When sharing with friends:
+When sharing with friends, just send them:
 
-1. **Build the image** on your machine
-2. **Export to file**: `docker save loggy:latest | gzip > loggy-latest.tar.gz`
-3. **Share the file** along with this guide
-4. **Include**:
-   - This deployment guide
-   - A sample `docker-compose.yml` with YOUR_API_KEY placeholder
-   - Instructions to get an Anthropic API key
+1. **This deployment guide** (TRUENAS_DEPLOYMENT.md)
+2. **The docker-compose.yml file** (see example below)
+
+That's it! Docker will automatically pull the image from GitHub.
 
 **What they need to provide:**
 - Their own Anthropic API key (free at https://console.anthropic.com/)
 - TrueNAS system with Docker support
 - Storage space (~1-2GB for app + logs)
+
+**No need to share image files** - the image is automatically available from GitHub Container Registry!
 
 ## Example Complete Setup
 
@@ -388,17 +358,12 @@ Here's a minimal working example:
    mkdir -p /mnt/user/appdata/loggy/{data,logs/aggregated,exports}
    ```
 
-2. Load image:
-   ```bash
-   docker load < loggy-latest.tar.gz
-   ```
-
-3. Create `/mnt/user/appdata/loggy/docker-compose.yml`:
+2. Create `/mnt/user/appdata/loggy/docker-compose.yml`:
    ```yaml
    version: '3.8'
    services:
      loggy:
-       image: loggy:latest
+       image: ghcr.io/veryharry7/loggy:latest
        container_name: loggy
        restart: unless-stopped
        ports:
@@ -412,12 +377,12 @@ Here's a minimal working example:
          - TZ=America/New_York
    ```
 
-4. Start:
+3. Start (Docker will auto-pull the image):
    ```bash
    cd /mnt/user/appdata/loggy
    docker-compose up -d
    ```
 
-5. Access: `http://[your-truenas-ip]:8181`
+4. Access: `http://[your-truenas-ip]:8181`
 
 That's it! You're ready to start analyzing logs with Claude.
