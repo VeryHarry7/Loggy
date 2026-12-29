@@ -1,49 +1,16 @@
-version: '3.8'
-
 services:
   loggy:
-    build: .
+    image: ghcr.io/veryharry7/loggy:latest
+    # To build it yourself instead, replace the line above with:  build: .
     container_name: loggy
     restart: unless-stopped
-    
     ports:
-      - "${HOST_PORT:-8181}:5000"
-
-    volumes:
-      # Database (read-write)
-      # Default: ./data (create this directory on host)
-      - ${DATA_PATH:-./data}:/app/data:rw
-
-      # Logs directory (read-only for security)
-      # Default: ./logs/aggregated (your log aggregation output directory)
-      - ${LOGS_PATH:-./logs/aggregated}:/app/logs:ro
-
-      # Exports (read-write)
-      # Default: ./exports (conversation exports will be saved here)
-      - ${EXPORTS_PATH:-./exports}:/app/exports:rw
-
+      - "8181:5000"
     environment:
-      # Load from .env file
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-
-      # Path configuration (matches volume mounts)
-      - DATABASE_PATH=/app/data/conversations.db
-      - LOGS_AGGREGATED_PATH=/app/logs
-      - EXPORTS_PATH=/app/exports
-
-      # Server configuration
-      - TZ=${TZ:-UTC}
-    
-    env_file:
-      - .env
-    
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-
-networks:
-  default:
-    name: loggy-network
+      TZ: America/New_York # your server's time zone, so syslog times are read correctly
+      # LOGGY_PASSWORD: choose-one # asks for a password in the browser; any user name works
+    volumes:
+      - ./data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log:/var/log:ro
+      # - /path/to/app/logs:/logs:ro # for apps that log to files

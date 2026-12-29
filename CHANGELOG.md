@@ -1,5 +1,25 @@
 # Loggy Changelog
 
+## [2.0.0] - 2026-12-29
+
+A rebuild. [docs/REVIEW.md](docs/REVIEW.md) has the reasons.
+
+### Added
+- Built-in log collection from Docker, syslog and log files, including stopped containers
+- Answers that stream in, from Claude searching the logs over several steps
+- Log search that works without AI
+- Masking of passwords, tokens and API keys before a line is stored
+- Optional password and a spending limit per question
+- Unraid template, automated tests, and a published image
+
+### Changed
+- Uses Claude Sonnet 5.6 by default, with Opus 5.6 and Haiku 5.5 as choices
+- Old databases are backed up and upgraded at the first start, and doubled costs are corrected
+
+### Removed
+- The scheduled collection scripts
+- The approval step before logs are sent. Source switches and the spending limit replace it
+
 ## [Unreleased] - 2025-11-08
 
 ### Added - UI-Based API Key Management

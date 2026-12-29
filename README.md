@@ -1,106 +1,59 @@
-# Loggy - Conversational Log Analysis
+# Loggy
 
-Quick reference for your installation.
+Ask questions about your home server's logs in plain English.
 
-## Directory Structure
-```
-/path/to/loggy/           # Your installation directory
-├── data/                 ← Database
-├── logs/aggregated/      ← Processed logs for AI
-├── exports/              ← Conversation exports
-├── scripts/              ← Maintenance scripts
-└── docker-compose.yml    ← Container definition
-```
+> **You:** Is anything wrong right now?
+> **Loggy:** Postgres stopped at 11:04 PM because the cache drive is full...
 
-## Common Commands
+Loggy collects logs from your Docker containers and syslog into a small database on your own server. When you ask something, Claude searches that database step by step, and Loggy shows the answer with the log lines behind it.
 
-### Start/Stop Container
+## Set it up
+
+- **Unraid:** follow [docs/UNRAID.md](docs/UNRAID.md).
+- **Anything else with Docker:** put [docker-compose.yml](docker-compose.yml) in a folder, run `docker compose up -d`, and open `http://your-server:8181`.
+
+Then add an Anthropic API key under **Settings** (get one at [console.anthropic.com](https://console.anthropic.com/)). The Logs page works without a key.
+
+## What it does
+
+- Finds every container by itself, including ones that have crashed. No scripts or scheduled jobs.
+- Reads syslog, and log files you mount at `/logs`.
+- Searches collected logs by text, source, level and time, with or without AI.
+- Groups repeated errors, and marks the ones that are new.
+- Stops looking when a question nears the spending limit you set ($0.25 by default).
+
+## What leaves your server
+
+When you ask a question, Loggy sends Anthropic the question, the conversation so far, your notes about the server, and the log lines Claude looks up from the sources you have switched on. Nothing else is sent, and nothing is sent until you ask.
+
+Loggy masks things that look like passwords, tokens and API keys before it stores a line. That works by pattern, so it can miss some. Switch a source off if its logs should never be sent.
+
+## Security
+
+- **Set `LOGGY_PASSWORD`.** Without it, anyone on your network can read your logs through Loggy. Don't expose Loggy to the internet.
+- **Docker socket:** Loggy only reads from it, but access to the socket is powerful, and mounting it read-only doesn't limit what a program could ask Docker to do. For a stricter setup, run a socket proxy that allows only `GET` requests for containers and set `DOCKER_HOST=tcp://your-proxy:2375`.
+- **The API key** is stored unencrypted in the data folder, readable only by Loggy's user and root.
+
+## Options
+
+Most settings are in the web interface. [.env.example](.env.example) lists the environment variables, all optional.
+
+## Development
+
 ```bash
-cd /path/to/loggy
-docker-compose up -d        # Start
-docker-compose down         # Stop
-docker-compose restart      # Restart
-docker-compose logs -f      # View logs
+python -m venv venv && . venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest
+DATABASE_PATH=./data/conversations.db python -m app   # http://localhost:5000
 ```
 
-### Manual Log Aggregation
-```bash
-# Set paths to match your installation
-export LOGGY_DB=/path/to/loggy/data/conversations.db
-export LOG_DIR=/path/to/loggy/logs/aggregated
-./scripts/aggregate-logs-enhanced.sh
-```
+| File | What it does |
+| --- | --- |
+| `app/collector.py` | Finds sources and reads new lines from Docker and files |
+| `app/logstore.py` | Stores and searches collected lines (`logs.db`) |
+| `app/parsing.py` | Times, levels, grouping and masking |
+| `app/tools.py`, `app/agent.py` | The searches Claude can run, and the loop that runs them |
+| `app/db.py` | Conversations and settings (`conversations.db`) |
+| `app/main.py`, `static/` | Web server and interface |
 
-### Access Web Interface
-```
-http://your-server-ip:8181
-```
-
-### Configure API Key (First-Time Setup)
-**Option 1: Via Web UI (Recommended)**
-1. Navigate to `http://your-server-ip:8181`
-2. Go to Settings → AI Provider tab
-3. Enter your Anthropic API key
-4. Click "Test Connection" to verify
-5. Click "Save API Key"
-
-**Option 2: Via Environment Variable (Legacy)**
-Edit `.env` file in your installation directory:
-```bash
-ANTHROPIC_API_KEY=sk-ant-api03-...
-```
-Then restart: `docker-compose restart`
-
-**Note:** UI configuration takes priority over environment variables.
-
-### View Database Size
-```bash
-du -h /path/to/loggy/data/conversations.db
-```
-
-### Backup Everything
-```bash
-tar -czf loggy-backup-$(date +%Y%m%d).tar.gz /path/to/loggy/
-```
-
-### Restore
-```bash
-tar -xzf loggy-backup-YYYYMMDD.tar.gz -C /path/to/restore/
-```
-
-## Configuration
-
-**Web UI (Recommended):**
-- Navigate to Settings → AI Provider tab for API key management
-- Settings → Services for log source configuration
-- Settings → Context for custom environment details
-- Changes take effect immediately (no restart required)
-
-**Configuration File (Legacy):**
-Edit: `.env` file in your installation directory
-
-After editing, restart container:
-```bash
-cd /path/to/loggy
-docker-compose restart
-```
-
-## Troubleshooting
-
-**Container won't start:**
-```bash
-docker-compose logs
-```
-
-**No logs appearing:**
-1. Check aggregation script ran: `ls -lh /path/to/loggy/logs/aggregated/`
-2. Run manually with correct paths (see Manual Log Aggregation above)
-
-**API errors:**
-- Check API key in Settings → AI Provider tab
-- Use "Test Connection" button to verify key
-- Alternatively, verify API key in your `.env` file
-- Get a new key: https://console.anthropic.com/
-
-## Support
-GitHub: https://github.com/VeryHarry7/Loggy
+[docs/REVIEW.md](docs/REVIEW.md) explains why version 2 is a rebuild. [docs/MULTI_PROVIDER_AI_PLAN.md](docs/MULTI_PROVIDER_AI_PLAN.md) is the earlier plan for local AI, which isn't built yet.

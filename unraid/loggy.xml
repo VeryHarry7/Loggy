@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>loggy</Name>
+  <Repository>ghcr.io/veryharry7/loggy:latest</Repository>
+  <Registry>https://github.com/VeryHarry7/Loggy/pkgs/container/loggy</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/VeryHarry7/Loggy/issues</Support>
+  <Project>https://github.com/VeryHarry7/Loggy</Project>
+  <Overview>Ask questions about your server's logs in plain English. Loggy collects logs from your containers and syslog, keeps them on your server, and lets Claude search them when you ask something. Needs an Anthropic API key.</Overview>
+  <Category>Tools: Status:Stable</Category>
+  <WebUI>http://[IP]:[PORT:5000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/VeryHarry7/Loggy/master/unraid/loggy.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/VeryHarry7/Loggy/master/static/icon.png</Icon>
+  <Config Name="Web page" Target="5000" Default="8181" Mode="tcp" Description="Port for Loggy's web page" Type="Port" Display="always" Required="true" Mask="false">8181</Config>
+  <Config Name="Data" Target="/app/data" Default="/mnt/user/appdata/loggy/data" Mode="rw" Description="Conversations, settings and collected logs. To keep an old install's history, choose the folder that holds its conversations.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/loggy/data</Config>
+  <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="ro" Description="Lets Loggy find your containers and read their logs" Type="Path" Display="always" Required="true" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="System logs" Target="/var/log" Default="/var/log" Mode="ro" Description="Lets Loggy read Unraid's syslog" Type="Path" Display="always" Required="false" Mask="false">/var/log</Config>
+  <Config Name="Password" Target="LOGGY_PASSWORD" Default="" Mode="" Description="Recommended. The browser asks for it; any user name works. Without it, anyone on your network can read your logs through Loggy" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="App log files" Target="/logs" Default="" Mode="ro" Description="Optional folder for apps that write their logs to files" Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Anthropic API key" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Optional. You can enter the key on Loggy's Settings page instead" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User that owns the data folder" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group that owns the data folder" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>
