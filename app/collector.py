@@ -113,8 +113,8 @@ class Collector:
             # Reading its own output would feed Loggy's log lines back into Loggy.
             itself = c["id"].startswith(me) and len(me) >= 12
             self.db.add_source(name, source, enabled=auto and not itself)
-        syslog = Path("/var/log/syslog")
-        if syslog.exists() and f"file:{syslog}" not in known:
+        syslog = next((p for root in self.cfg.file_roots if (p := root / "syslog").exists()), None)
+        if syslog and f"file:{syslog}" not in known:
             self.db.add_source("syslog", f"file:{syslog}", enabled=auto)
 
     # ---- docker -----------------------------------------------------------

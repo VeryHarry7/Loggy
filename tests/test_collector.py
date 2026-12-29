@@ -97,6 +97,15 @@ def test_docker_lines_arrive_once_with_dockers_own_times(app, docker, tty):
     assert row["ts"] == (now - 5_000_000_300) // 10**6
 
 
+def test_syslog_is_found_only_in_the_allowed_folders(app, docker, logdir):
+    app.state.collector.run_once()
+    assert app.state.db.sources() == []
+    (logdir / "syslog").write_text("Dec 28 10:00:00 tower kernel: hello\n")
+    app.state.collector.run_once()
+    app.state.collector.run_once()
+    assert [s["log_source"] for s in app.state.db.sources()] == [f"file:{logdir}/syslog"]
+
+
 def test_new_containers_are_found_and_choices_are_kept(app, docker):
     docker.add("a")
     c = app.state.collector
