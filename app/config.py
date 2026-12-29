@@ -1,46 +1,39 @@
-"""
-Configuration management for Loggy application.
-Loads environment variables and provides centralized config access.
-"""
-from pydantic_settings import BaseSettings
-from typing import Optional
+"""Settings that come from the environment. Everything the user edits lives in the database."""
+
 import os
+from dataclasses import dataclass, field
+from pathlib import Path
 
-class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
 
-    # API Configuration
-    # API key is now optional - can be configured via Settings UI instead
-    anthropic_api_key: Optional[str] = None
-    
-    # Path Configuration - Now reads from environment variables!
-    # Defaults work for Docker container, can be overridden for host
-    database_path: str = "/app/data/conversations.db"
-    logs_aggregated_path: str = "/app/logs"
-    exports_path: str = "/app/exports"
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
 
-    # Database Configuration
-    database_max_size_gb: float = 1.0
-    min_retention_days: int = 90
-    log_retention_days: int = 30
-    
-    # Claude Configuration
-    # Sonnet 4.5 (latest, released Sep 29, 2025)
-    claude_model: str = "claude-sonnet-4-5-20250929"
-    max_tokens: int = 4096
-    context_message_limit: int = 30  # Keep last 30 messages in full
-    
-    # Alert Configuration (optional)
-    discord_webhook_url: Optional[str] = None
-    
-    # Pricing (per million tokens)
-    input_token_cost: float = 3.00
-    output_token_cost: float = 15.00
-    
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
 
-# Global settings instance
-settings = Settings()
+@dataclass
+class Config:
+    # DATABASE_PATH is the name Loggy 0.9 used, so old installs keep working.
+    db_path: Path = field(
+        default_factory=lambda: Path(os.environ.get("DATABASE_PATH") or "/app/data/conversations.db")
+    )
+    api_key: str = field(default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY", "").strip())
+    model: str = field(default_factory=lambda: os.environ.get("CLAUDE_MODEL", "").strip())
+    password: str = field(default_factory=lambda: os.environ.get("LOGGY_PASSWORD", ""))
+    docker_host: str = field(
+        default_factory=lambda: os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock"
+    )
+    # File sources may only point inside these folders.
+    file_roots: list[Path] = field(
+        default_factory=lambda: [
+            Path(p) for p in (os.environ.get("LOG_FILE_ROOTS") or "/var/log:/logs").split(":") if p
+        ]
+    )
+    poll_seconds: int = field(default_factory=lambda: max(5, _int("POLL_SECONDS", 30)))
+    backfill_hours: int = field(default_factory=lambda: _int("BACKFILL_HOURS", 72))
+    max_log_db_mb: int = field(default_factory=lambda: _int("MAX_LOG_DB_MB", 2048))
+
+    @property
+    def logs_db_path(self) -> Path:
+        return self.db_path.parent / "logs.db"

@@ -1,4 +1,5 @@
 # Python
+.pytest_cache/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -21,6 +22,7 @@ logs/
 
 # Exports (optional - you might want to track these)
 exports/
+data/
 
 # IDE
 .vscode/
